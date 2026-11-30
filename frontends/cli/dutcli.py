@@ -367,6 +367,8 @@ def _flash(h: HostHandle, dut: str, args, book: LeaseBook) -> tuple[Any, str]:
         body["plan"] = True
     if args.partitions:
         body["partitions"] = args.partitions
+    if args.layout:
+        body["layout"] = args.layout
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", pkg):
         if urlsplit(pkg).scheme not in ("http", "https", "ssh"):
             raise InvalidRequest(f"package URL scheme {urlsplit(pkg).scheme!r} is not allowed",
@@ -949,6 +951,9 @@ def add_parsers(sub) -> None:
                     help="only say what the package would write (media and partitions); no board is touched")
     fl.add_argument("--partitions", metavar="A,B",
                     help="write only these partitions (names as --plan gives them); the flasher must support it")
+    fl.add_argument("--layout", metavar="FILE.json",
+                    help="write only this layout's medium (a partition layout's file name, as a plan's preset names it); "
+                         "for a package carrying a layout for each medium")
     fl.add_argument("--no-wait", action="store_true", help="return the job id instead of following it")
     c = ds.add_parser("console", help="run a shell command on the DUT console (no command: interactive attach)")
     c.add_argument("dut")

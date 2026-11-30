@@ -354,6 +354,11 @@ def test_cli_flash_sends_a_directory_and_prints_progress(tmp_path, monkeypatch, 
         assert main([*url, "--json", "dut", "flash", "mock-board", "--package", str(pkg), "--flasher", "planner",
                      "--lease", token, "--no-reset", "--partitions", "img"]) == 0
         assert json.loads(capsys.readouterr().out)["result"]["flashed"] == ["img"]
+        # --layout: a preset's medium reaches the flasher as its own argument, beside the partitions it names.
+        assert main([*url, "--json", "dut", "flash", "mock-board", "--package", str(pkg), "--flasher", "planner",
+                     "--lease", token, "--no-reset", "--layout", "partition_4M.json"]) == 0
+        json.loads(capsys.readouterr().out)
+        assert json.loads((tmp_path / "flash.json").read_text())["args"]["layout"] == "partition_4M.json"
         assert main([*url, "dut", "flash", "mock-board", "--package", "file:///etc/x.tgz", "--lease", token]) == 1
         assert "not allowed" in capsys.readouterr().err
     finally:
