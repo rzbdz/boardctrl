@@ -653,7 +653,8 @@ class DutManager:
         self.board(dut)
         return self.attention.confirm(dut, note or "", request or None)
 
-    def boot(self, dut: str, sdk: str, method: str, variant: str | None, lease: str | None, brk: str | None = None) -> dict[str, Any]:
+    def boot(self, dut: str, sdk: str, method: str, variant: str | None, lease: str | None, brk: str | None = None,
+             boot_args: str | None = None) -> dict[str, Any]:
         b = self.board(dut)
         self.leases.check(dut, lease)
         self._guard_busy(dut)
@@ -682,7 +683,7 @@ class DutManager:
             for x in overridden:
                 log(f"NOTE: {x['file']} on this host differs from the registry's {sdk} and is NOT used; "
                     f"publish it with `boardctrl catalog put {sdk} -f <file>` if it is the newer one")
-            return runner.run(inst, method, variant, log, brk)
+            return runner.run(inst, method, variant, log, brk, boot_args)
 
         job = self._start_job(dut, f"boot {sdk} [{method}]", body,
                               kind="boot", sdk=sdk, method=method)

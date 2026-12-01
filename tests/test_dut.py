@@ -163,6 +163,27 @@ def test_boot_runner_send_step_types_one_line_and_waits(tmp_path):
     assert any("sent 'reboot'" in line and "/READY/ seen" in line for line in lines)
 
 
+def test_a_run_scoped_boot_args_overrides_the_recipe_hook_args(tmp_path):
+    """`--boot-args` changes the kernel command line for one boot: it reaches the hook as args.boot_args, over the
+    recipe's own, and the recipe default stands when no override is given."""
+    con = FakeConsole(tmp_path)
+    seen: list[dict] = []
+
+    class Hooks:
+        def run(self, kind, name, req, timeout=0, log=None, progress=None):
+            seen.append(dict(req["args"]))
+            import types
+            return types.SimpleNamespace(data={})
+
+    steps = [{"do": "hook", "kind": "boot", "name": "example", "args": {"boot_args": "console=ttyS0 quiet", "port": 1}}]
+    runner = BootRunner("b1", FakeControl(con), FakeFastboot(con), con, FakeStore(), hooks=Hooks())
+    runner.run_steps(steps, lambda m: None)
+    assert seen[-1]["boot_args"] == "console=ttyS0 quiet" and seen[-1]["port"] == 1   # the recipe's own
+    runner.boot_args = "maxcpus=1 dyndbg=+p"
+    runner.run_steps(steps, lambda m: None)
+    assert seen[-1]["boot_args"] == "maxcpus=1 dyndbg=+p" and seen[-1]["port"] == 1   # overridden, the rest kept
+
+
 # ------------------------------- a person presses the download button once too often --
 class SlippingFastboot(FakeFastboot):
     """A board whose download button is pressed again mid-load: after `slips` continues it is back in its boot

@@ -57,6 +57,9 @@ class BootRunner:
         self.env = dict(env or {})
         self.network = dict(network or {})
         self.product_dir = product_dir
+        # A run-scoped kernel command line, overriding what any hook step's recipe carries as args.boot_args: a person
+        # adds maxcpus=1 or a dyndbg term for one boot without editing the recipe or rebuilding the kernel.
+        self.boot_args: str | None = None
 
     # ------------------------------------------------------------ waits --
     def wait_fastboot(self, product: str, timeout: float, log: Log,
@@ -437,8 +440,13 @@ class BootRunner:
             elif kind == "hook":
                 if self.hooks is None:
                     raise InvalidRequest("hook steps need a hook runner on this host")
+                step_args = expand(step.get("args") or {}, self.env)
+                # A run-scoped boot args overrides what the recipe carries (the recipe's own default, or its
+                # ${BSP_...} expansion): `--boot-args` changes the kernel command line for this one boot.
+                if self.boot_args:
+                    step_args = {**step_args, "boot_args": self.boot_args}
                 req = {"dut": self.dut_id, "usb": self.fb.usb, "console": self.console.alias,
-                       "fastboot": self.fb.binary, "args": expand(step.get("args") or {}, self.env),
+                       "fastboot": self.fb.binary, "args": step_args,
                        "artifacts": {r: a["path"] for r, a in arts.items()},
                        "images": {k: v["path"] for k, v in images.items() if v.get("path")},
                        "env": dict(self.env),
@@ -570,8 +578,12 @@ class BootRunner:
             log(f"{label}: staged and continued in {time.monotonic() - ts:.1f}s")
 
     # ------------------------------------------------------------- run --
-    def run(self, sdk: Instance, method: str, variant: str | None, log: Log, brk: str | None = None) -> dict[str, Any]:
+    def run(self, sdk: Instance, method: str, variant: str | None, log: Log, brk: str | None = None,
+            boot_args: str | None = None) -> dict[str, Any]:
         plan = sdk.boot_plan(method, variant, brk)
+        self.boot_args = (boot_args or "").strip() or None
+        if self.boot_args:
+            log(f"boot args for this run: {self.boot_args}")
         roles = sorted({s["artifact"] for s in plan["steps"] if "artifact" in s}
                        | {r for s in plan["steps"] for r in s.get("artifacts", [])})
         log(f"boot {self.dut_id} with {sdk.id} [{method}{'/' + variant if variant else ''}]: {len(plan['steps'])} steps"
