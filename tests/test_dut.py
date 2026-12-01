@@ -1,5 +1,6 @@
 import json
 import sys
+import types
 import os
 import stat
 import subprocess
@@ -11,6 +12,7 @@ import pytest
 from core.errors import Conflict, Forbidden, HardwareError, HardwareTimeout, InvalidRequest, NotFound
 from core.hooks import HookRunner
 from core.dut.boot import BootRunner
+from core.dut.manager import DutManager
 from core.dut.records import DutRegistry
 from core.dut.leases import LeaseManager
 from core.sdk.catalog import SdkCatalog
@@ -39,6 +41,20 @@ def test_leases(tmp_path):
     with pytest.raises(Forbidden) as e:
         lm.check("b1", None)
     assert "acquire" in e.value.hint
+
+
+def test_a_release_event_carries_the_holder_who_let_go(tmp_path):
+    """boardd renews its own lease every minute, so a host that reads `released` as news needs to know whose it was:
+    boardd's own (`boardlab:...`) is the renewal cycle, a person's is the board going free."""
+    events = []
+    lm = types.SimpleNamespace(acquire=lambda *a, **k: {"token": "t", "holder": "user:bob", "purpose": "p", "expires_in_s": 600},
+                               release=lambda *a, **k: {"released": True, "holder": "user:bob"})
+    mod = types.SimpleNamespace(leases=lm, board=lambda dut: dut, sessions=types.SimpleNamespace(reap=lambda dut: []),
+                                ctx=types.SimpleNamespace(host_id="lab-1"), _event=lambda topic, **d: events.append((topic, d)))
+    DutManager.acquire(mod, "b1", "user:bob", 600, "p", None)
+    DutManager.release(mod, "b1", "t", False)
+    assert events[0] == ("leased", {"dut": "b1", "holder": "user:bob", "purpose": "p"})
+    assert events[1] == ("released", {"dut": "b1", "forced": False, "holder": "user:bob", "sessions": None})
 
 
 def test_registry_add_conflicts_and_persists(tmp_path):

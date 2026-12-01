@@ -603,7 +603,9 @@ class DutManager:
         # The lease is the lifetime root of the sessions run for this board: letting go of the board lets go of
         # them too, so nobody else inherits a debug server pointed at someone else's breakpoint.
         stopped = self.sessions.reap(dut) if out.get("released") else []
-        self._event("released", dut=dut, forced=force, sessions=stopped or None)
+        # The holder is on the event: boardd renews its own lease every minute, and a host that released it is news
+        # (`released` under `boardlab:` is the renewal cycle going away, not a person letting go of the board).
+        self._event("released", dut=dut, forced=force, holder=out.get("holder"), sessions=stopped or None)
         return {**out, **({"sessions_stopped": stopped} if stopped else {})}
 
     def reset(self, dut: str, lease: str | None, fdl: bool) -> dict[str, Any]:
