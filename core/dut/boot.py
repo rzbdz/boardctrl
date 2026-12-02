@@ -68,15 +68,25 @@ class BootRunner:
 
         `back` says when the board is in its boot ROM again (see `rom_watch`): the wait then ends at once with
         `_BackInDownload` instead of running out, so a load cut short by a second press of the download button is
-        noticed in seconds."""
+        noticed in seconds.
+
+        The port a recipe's `wait` asks on is the board's, wherever it is: the download client follows the device to
+        its connector's USB 3 half, so a board that switched its link's speed is found there and the log says so."""
         rx = re.compile(product)
         deadline = time.monotonic() + timeout
         last = None
+        # Where this wait began: if the device is on another path by the time it matches, the board moved itself
+        # there (its fastboot switched the link's speed), and the log says so — every path below this point (a
+        # hook's `usb`, a flasher's `-port`) names the port the board is on now.
+        start_usb = self.fb.usb
         token = current_token()
         while time.monotonic() < deadline:
             token.check()
             last = self.fb.state()
             if last and rx.search(last["product"]):
+                if self.fb.usb != start_usb:
+                    log(f"the board re-enumerated on {self.fb.usb} (was {start_usb}): "
+                        f"its fastboot switched the link's speed")
                 return last
             if back is not None:
                 why = back(last)
@@ -84,7 +94,7 @@ class BootRunner:
                     raise _BackInDownload(why)
             token.sleep(0.3)
         raise HardwareTimeout(
-            f"fastboot /{product}/ did not appear on {self.fb.usb} within {timeout:g}s (last: {last})",
+            f"fastboot /{product}/ did not appear on {start_usb} within {timeout:g}s (last: {last})",
             hint="check USB cabling and `boardctrl dut status`; the console tail is in details",
             details={"console_tail": "\n".join(self.console.tail(15))},
         )
@@ -390,8 +400,16 @@ class BootRunner:
                     pass  # the responder detaches on purpose; the next wait is the real check
                 log(f"{label}")
             elif kind == "oem":
-                self.fb.cmd("oem", step["cmd"], timeout=60)
-                log(f"{label}: oem {step['cmd']} OKAY")
+                # `optional`: the board may not know the verb (a U-Boot without it answers "unrecognized command"),
+                # and the step is then a preference the board does not have, not a failed boot.
+                try:
+                    self.fb.cmd("oem", step["cmd"], timeout=60)
+                except HardwareError:
+                    if not step.get("optional"):
+                        raise
+                    log(f"{label}: oem {step['cmd']} not taken by this board (optional)")
+                else:
+                    log(f"{label}: oem {step['cmd']} OKAY")
             elif kind == "getvar":
                 val = self.fb.getvar(step["name"])
                 if step.get("match") and not re.search(step["match"], val):

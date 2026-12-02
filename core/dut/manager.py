@@ -1130,7 +1130,7 @@ class DutManager:
                 artifacts = {"package": str(path)}
                 if flashpkg.kind_of(path) == "zip":
                     artifacts["flash-zip"] = str(path)
-                req = {"dut": dut, "usb": b.spec.usb, "console": b.console.alias, "fastboot": b.fastboot.binary,
+                req = {"dut": dut, "usb": b.fastboot.usb, "console": b.console.alias, "fastboot": b.fastboot.binary,
                        "package_dir": str(pkg_dir), "artifacts": artifacts, "images": images, "timeout": timeout,
                        "product_dir": str(pkg_dir),      # the unpacked package is the product here
                        "env": dict(self.ctx.env),

@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import types
 import os
@@ -367,6 +368,105 @@ def test_a_file_boot_starts_over_after_a_second_press_of_the_download_button(tmp
     assert res["restarts"] == 1
     assert [c[1] for c in fb.calls if c[0] == "stage"] == ["/tmp/f1.bin", "/tmp/f1.bin", "/tmp/f2.bin"]
     assert any("starts over from file 1" in line for line in lines)
+
+
+# ------------------------------------------------- a fastboot link that switches to USB 3 --
+class MovingFastboot(FakeFastboot):
+    """A board that re-enumerates on another port while it loads: `oem speed:super-speed` at the SPL stage stores
+    the request, and U-Boot's fastboot (the next `Android Fastboot` after the u-boot file is staged) comes up on the
+    USB 3 half of the same connector — the same port numbers, a new bus number."""
+
+    def __init__(self, console, path="usb:1-1.2", peer="usb:2-1.2"):
+        super().__init__(console)
+        self.usb, self.peer, self.requested, self.uboot_up = path, peer, False, False
+
+    def _moved(self):
+        return self.requested and not self.uboot_up and self.product == "Android Fastboot"
+
+    def state(self):
+        if self._moved():
+            self.uboot_up = True                      # read once: this is where the move becomes visible
+            self.usb = self.peer
+        return super().state()
+
+    def cmd(self, *args, timeout=0):
+        out = super().cmd(*args, timeout=timeout)
+        if args[0] == "oem" and any("super-speed" in str(a) for a in args[1:]) and not self.uboot_up:
+            self.requested = True                     # only the SPL's fastboot stores the request
+        return out
+
+
+def _speed_recipe(oem_at_spl):
+    return [{"do": "enter-fdl"},
+            {"do": "stage", "artifact": "fsbl"}, {"do": "continue"},
+            {"do": "wait", "serial": "SPL", "fastboot": "Fastboot", "timeout": 5},
+            *([{"do": "oem", "cmd": "speed:super-speed"}] if oem_at_spl else []),
+            {"do": "stage", "artifact": "uboot-sbi"}, {"do": "continue"},
+            {"do": "wait", "serial": "U-Boot 20", "fastboot": "Fastboot", "timeout": 5},
+            *([] if oem_at_spl else [{"do": "oem", "cmd": "speed:super-speed"}]),
+            {"do": "stage", "artifact": "kernel-fit"}, {"do": "continue"},
+            {"do": "wait", "serial": "# $", "timeout": 5}]
+
+
+ARTS = {"fsbl": {"path": "/tmp/FSBL.bin", "size": 1}, "uboot-sbi": {"path": "/tmp/u-boot-opensbi.itb", "size": 1},
+        "kernel-fit": {"path": "/tmp/Image.itb", "size": 1}}
+
+
+class NoSuchOem(FakeFastboot):
+    """A U-Boot whose fastboot has no such oem verb: it answers FAILED, as fastboot's CLI reports it."""
+
+    def cmd(self, *args, timeout=0):
+        if args[0] == "oem":
+            self.calls.append(args)
+            raise HardwareError("fastboot oem speed:super-speed failed: FAILED (remote: 'unrecognized command')")
+        return super().cmd(*args, timeout=timeout)
+
+
+def test_an_oem_a_board_does_not_know_is_a_failed_boot_unless_the_step_says_optional(tmp_path):
+    """A recipe that asks for something the board cannot do must stop there (the next stage would go to a board
+    that was never told). A step marked `optional` (`skip_fail` in a vendor's own yaml) says it is a preference."""
+    con = FakeConsole(tmp_path)
+    lines = []
+    runner = BootRunner("b1", FakeControl(con), NoSuchOem(con), con, FakeStore())
+    with pytest.raises(HardwareError):
+        runner.run_steps([{"do": "oem", "cmd": "speed:super-speed"}], lines.append)
+    assert any(c[0] == "oem" for c in runner.fb.calls)
+    runner.run_steps([{"do": "oem", "cmd": "speed:super-speed", "optional": True}], lines.append)
+    assert any("not taken by this board (optional)" in line for line in lines)
+
+
+def test_wait_fastboot_names_the_path_it_began_on(tmp_path):
+    """A board that never appears says the path it was looked for on."""
+    con = FakeConsole(tmp_path)
+    fb = FakeFastboot(con)
+    fb.usb = "usb:9-9.9"
+    with pytest.raises(HardwareTimeout) as e:
+        BootRunner("b1", FakeControl(con), fb, con, FakeStore()).wait_fastboot("Fastboot", 0.3, lambda m: None)
+    assert "did not appear on usb:9-9.9" in e.value.message
+
+
+def test_an_oem_at_the_spl_brings_uboot_up_on_the_peer_path(tmp_path):
+    """`oem speed:super-speed` before U-Boot is staged is the order that works: the recipe's own wait for U-Boot's
+    fastboot finds it on the USB 3 half of its connector, says so, and every stage after it — the kernel — goes to
+    where the board is. The same steps with the oem misplaced never see the move."""
+    con = FakeConsole(tmp_path)
+    fb = MovingFastboot(con)
+    lines = []
+    BootRunner("b1", FakeControl(con), fb, con, FakeStore()).run_steps(_speed_recipe(True), lines.append, arts=ARTS)
+    assert fb.usb == "usb:2-1.2"
+    assert any("re-enumerated on usb:2-1.2 (was usb:1-1.2)" in line for line in lines)
+    assert [c[1] for c in fb.calls if c[0] == "stage"] == ["/tmp/FSBL.bin", "/tmp/u-boot-opensbi.itb", "/tmp/Image.itb"]
+
+
+def test_an_oem_after_uboots_wait_matches_never_sees_the_move(tmp_path):
+    """The oem sent to U-Boot's own fastboot is read after the gadget initialised: the board never moves, so the
+    recipe cannot depend on this ordering — it is the one that made a RAM boot fail."""
+    con = FakeConsole(tmp_path)
+    fb = MovingFastboot(con)
+    lines = []
+    BootRunner("b1", FakeControl(con), fb, con, FakeStore()).run_steps(_speed_recipe(False), lines.append, arts=ARTS)
+    assert fb.usb == "usb:1-1.2"
+    assert not any("re-enumerated" in line for line in lines)
 
 
 # ------------------------------------------------------ serial send (echo) --
