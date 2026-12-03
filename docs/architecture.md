@@ -200,6 +200,16 @@ Aliases let commands pass straight through the layers: `boardctrl dut reset boar
 manager, its control backend calls `button click board-1/reset`, and the gpio service resolves that
 to a header pin.
 
+A pin that is a board's own control line — an alias tagged `dut,<id>,<role>`, which is what the DUT
+manager registers for `<id>/reset`, `<id>/fdl` and any other line a site binds there — belongs to
+whoever holds that board's lease. Changing it (driving, pulsing, configuring, freeing it, binding or
+deleting its aliases) needs the board's lease token: the header `X-Boardctrl-Lease` (the CLI sends
+the tokens it holds, `BOARDCTRL_LEASE`), or `--lease`/`BOARDCTRL_LEASE` for the commands that take one.
+The host token is shared by everyone who can reach the host, so it never stands for a board. A board
+nobody holds keeps its lines free, and a call made inside the board's own control path (`dut reset`,
+`dut boot`, its own setup or rename) has checked the lease already. Every other line of the header stays
+usable whatever is leased.
+
 ## SoC facts
 
 A SoC file tells boardctrl how to recognise the SoC and its download mode, and how to identify a

@@ -9,6 +9,7 @@ Every module command is exposed four ways from one CommandSpec:
 
 from __future__ import annotations
 
+import contextvars
 import difflib
 import hashlib
 import importlib
@@ -30,6 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from pydantic import BaseModel, Field, create_model
 
 from frontends import __version__
+from core import caller
 from core.cmdspec import CommandSpec, Param
 from core.commands import Command, CommandRegistry
 from core.errors import Forbidden, BspError
@@ -400,8 +402,21 @@ def create_app(config: HostConfig) -> FastAPI:
             })
         return envelope(request, exc.status_code, {"code": f"http_{exc.status_code}", "message": str(exc.detail)})
 
+    # What every request presented as lease tokens (see core/caller.py): a board's own control lines are changed only
+    # by whoever holds that board's lease, which the host token alone never says.
+    open_paths = tuple(hub.providers.open_paths())
+
+    @app.middleware("http")
+    async def _caller(request: Request, call_next):
+        # Every request is a caller from outside the host, whatever it presents: the header's tokens, or none. The
+        # context is the request's own (a command runs in a worker thread of it), and a call the host makes itself
+        # has none of this: `caller.presented()` is None there.
+        located = contextvars.copy_context()
+        located.run(caller.calling, caller.presented_from(request.headers.get(caller.PRESENTED)))
+        request.state.caller = located
+        return await call_next(request)
+
     if config.auth_token:
-        open_paths = tuple(hub.providers.open_paths())
 
         @app.middleware("http")
         async def _auth(request: Request, call_next):
@@ -468,13 +483,13 @@ def _core_routes(app: FastAPI, hub: Hub) -> None:
         return {"ok": True, "tools": [s.to_dict() for s in specs]}
 
     @app.post("/api/v1/tools/{name}", tags=["core"], summary="Execute a tool / command by name with JSON args")
-    async def call_tool(name: str, args: dict[str, Any] = Body(default_factory=dict)):
-        result, text = await run_in_threadpool(hub.registry.execute, name, args)
+    async def call_tool(request: Request, name: str, args: dict[str, Any] = Body(default_factory=dict)):
+        result, text = await run_in_threadpool(_execute, hub, request, name, args)
         return {"ok": True, "command": hub.registry.get(name).spec.name, "result": result, "text": text}
 
     @app.post("/api/v1/cli", tags=["core"], summary="Remote CLI: run one `boardctrl ...` command line")
-    async def cli(body: CliLine):
-        code, output, result = await run_in_threadpool(hub.registry.run_line, body.line)
+    async def cli(request: Request, body: CliLine):
+        code, output, result = await run_in_threadpool(_execute_line, hub, request, body.line)
         return {"ok": code == 0, "exit_code": code, "output": output, "result": result}
 
     @app.get("/api/v1/events", tags=["core"], summary="Server-sent event stream (status monitor)")
@@ -501,6 +516,20 @@ def _core_routes(app: FastAPI, hub: Hub) -> None:
     @app.get("/llms.txt", include_in_schema=False, response_class=PlainTextResponse)
     async def llms(request: Request):
         return _llms_txt(hub, str(request.base_url).rstrip("/"))
+
+
+def _presented(request: Request) -> contextvars.Context:
+    """The context a request's lease tokens were set in (every HTTP request has one, even without the header)."""
+    return request.state.caller
+
+
+def _execute(hub: Hub, request: Request, name: str, args: dict[str, Any]) -> tuple[Any, str | None]:
+    """Run a command with what the request presented as leases (core/caller.py)."""
+    return _presented(request).run(hub.registry.execute, name, args)
+
+
+def _execute_line(hub: Hub, request: Request, line: str) -> tuple[int, str, Any]:
+    return _presented(request).run(hub.registry.run_line, line)
 
 
 def _token(request: Request) -> str:
@@ -548,7 +577,7 @@ def _command_routes(app: FastAPI, hub: Hub, spec: CommandSpec) -> None:
                 args.update(kw["body"].model_dump(exclude_none=True))
             if "target" in kw:
                 args["target"] = kw["target"]
-            result, _ = await run_in_threadpool(hub.registry.execute, spec.name, args)
+            result, _ = await run_in_threadpool(_execute, hub, request, spec.name, args)
             return {"ok": True, "command": spec.name, "result": result}
 
         params = [inspect.Parameter("request", inspect.Parameter.KEYWORD_ONLY, annotation=Request)]

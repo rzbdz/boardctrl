@@ -60,12 +60,12 @@ class Remote:
     def urls(self) -> list[str]:
         return [u for u in (self.url, *self.fallback_urls) if u]
 
-    def transports(self) -> list[Any]:
+    def transports(self, leases: str | None = None) -> list[Any]:
         from frontends.cli.transport import HttpTransport, SshTransport
 
-        out: list[Any] = [HttpTransport(u, self.token) for u in self.urls]
+        out: list[Any] = [HttpTransport(u, self.token, leases) for u in self.urls]
         if self.ssh:
-            out.append(SshTransport(self.ssh, self.port, self.token))
+            out.append(SshTransport(self.ssh, self.port, self.token, leases))
         return out
 
     def to_dict(self) -> dict[str, Any]:

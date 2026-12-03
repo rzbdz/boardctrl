@@ -10,6 +10,7 @@ from core.env import expand
 from core.errors import HardwareError, HardwareTimeout, InvalidRequest
 from core.jobs import current_token
 from core.sdk.catalog import Instance
+from core.caller import for_board
 from core.dut.control import ControlBackend
 from core.dut.artifacts import ArtifactStore
 
@@ -168,7 +169,8 @@ class BootRunner:
         # find the board already waiting, and the device that is there is then the answer.
         seen = self.download_evidence(mark, fresh=not human)
         started = time.monotonic()
-        self.control.enter_fdl(log, seen)
+        with for_board(self.dut_id):
+            self.control.enter_fdl(log, seen)
         # Either sign will do: the boot ROM's banner on the console, or its download device on USB. A board that was
         # already in download mode prints no new banner, so waiting for the console alone failed on it.
         # A relay switches at once, so its board shows download mode within `timeout`. A person may confirm before
@@ -374,7 +376,8 @@ class BootRunner:
                 action = self.console.mark()
             if kind == "boot-media" and not strapped:
                 mark = self.console.mark()
-                self.control.reset(log)
+                with for_board(self.dut_id):
+                    self.control.reset(log)
             elif kind == "boot-media" or (kind == "reset" and strapped and step.get("when") == "fdl-not-strapped"):
                 if media is None or not media.available():
                     raise InvalidRequest(f"{label}: this board cannot boot its media "
@@ -386,7 +389,8 @@ class BootRunner:
                 mark = self.console.mark()
             elif kind == "reset":
                 mark = self.console.mark()
-                self.control.reset(log)
+                with for_board(self.dut_id):
+                    self.control.reset(log)
             elif kind == "stage":
                 path, name = self._file(step, arts, images, label)
                 ts = time.monotonic()

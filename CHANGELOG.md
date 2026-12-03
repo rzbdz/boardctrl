@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A pin that is a board's own control line (`<dut>/reset`, `<dut>/fdl`, any alias tagged `dut,<id>,…`) is
+  changed only by whoever holds that board's lease: the gpio service checks the lease on every write, configure,
+  free and alias change of such a line. The host token says nothing about which board, so a page or a client with
+  it alone can no longer work another person's board's lines; the lines of boards nobody holds stay free. A client
+  presents the leases it holds with `X-Boardctrl-Lease` (the CLI sends its book's tokens, a stateless one sends
+  `BOARDCTRL_LEASE`), and the board's own `dut reset`/`dut boot`/setup paths are let through.
 - `dut flash --partitions a,b` unpacks the package for those partitions only: its layouts, `fastboot.yaml`, what that
   stages and the images written — a several-gigabyte package no longer lands on the host's disk to write one image.
   A directory uploaded as it is still comes whole.

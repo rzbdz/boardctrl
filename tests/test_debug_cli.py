@@ -223,6 +223,9 @@ def test_the_client_asks_the_host_for_the_debug_path(site, tmp_path, monkeypatch
         assert "forbidden" in capsys.readouterr().out
         assert main([*url, "--json", "dut", "acquire", "dbg-a", "--holder", "t"]) == 0
         token = json.loads(capsys.readouterr().out)["result"]["token"]
+        # From here the client holds the board (`--stateless` keeps no book): a board's own lines need its lease, and
+        # `BOARDCTRL_LEASE` is how a client without one tells the host what it holds.
+        monkeypatch.setenv("BOARDCTRL_LEASE", token)
         assert main([*url, "--json", "debug", "start", "dbg-a", "--lease", token]) == 0
         started = json.loads(capsys.readouterr().out)["result"]
         assert started["dut"] == "dbg-a" and started["endpoint"].endswith("trace.sock")
@@ -253,12 +256,15 @@ def test_debug_pipe_is_the_session_stream_for_programs(site, tmp_path, monkeypat
     try:
         assert main([*url, "--json", "dut", "acquire", "dbg-a", "--holder", "t"]) == 0
         token = json.loads(capsys.readouterr().out)["result"]["token"]
+        # From here the client holds the board (`--stateless` keeps no book): a board's own lines need its lease, and
+        # `BOARDCTRL_LEASE` is how a client without one tells the host what it holds.
+        monkeypatch.setenv("BOARDCTRL_LEASE", token)
         assert main([*url, "--json", "debug", "start", "dbg-a", "--lease", token]) == 0
         capsys.readouterr()
         # A trace console comes up with the session: `dut status` reports the socket the pipe bridges to.
         env = {**__import__("os").environ, "PYTHONPATH": str(ROOT)}
         out = subprocess.run([sys.executable, "-m", "frontends.cli.main", *url, "debug", "pipe", "dbg-a"],
-                             capture_output=True, timeout=60, env=env)
+                             capture_output=True, timeout=60, env={**env, "BOARDCTRL_LEASE": token})
         assert b"pc 0x1000" in out.stdout, out
     finally:
         server.should_exit = True

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from typing import Any
 
+from core.caller import for_board
 from core.commands import Command
 from core.env import expand
 from core.errors import Conflict, HardwareError, InvalidRequest, NotFound, BspError
@@ -196,6 +197,10 @@ class DutManager:
         self.registry = DutRegistry(ctx.host_id, site / "duts",
                                     state / "duts.json")
         self.leases = LeaseManager(state / "leases.json")
+        # Other modules' services read the boards' leases through `dut_manager` (the gpio service keeps a board's own
+        # control lines to whoever holds its lease); it is this object, published under its own name.
+        if "dut_manager" not in ctx.services:
+            ctx.services["dut_manager"] = self
         from core.dut.cachepolicy import CachePolicy
 
         # The cache's size and age policy (`cache:` here); applied now, and after every file that arrives.
@@ -618,7 +623,8 @@ class DutManager:
         media = media if media and media.available() else None
 
         if not media:              # a media boot may find the board waiting and reset nothing
-            b.control.preflight()  # a line that cannot be driven fails now, not as a job's EBUSY
+            with for_board(dut):
+                b.control.preflight()  # a line that cannot be driven fails now, not as a job's EBUSY
 
         def body(log) -> dict[str, Any]:
             booted = None
@@ -628,7 +634,8 @@ class DutManager:
                 booted = media.run(b.runner(self), log)
             else:
                 mark = b.console.mark()
-                b.control.reset(log, self._reset_evidence(b, mark))
+                with for_board([dut]):
+                    b.control.reset(log, self._reset_evidence(b, mark))
             self._event("reset", dut=dut, fdl=fdl, media_boot=bool(booted))
             return {"dut": dut, "fdl": fdl, "fastboot": b.fastboot.state(), **({"media_boot": booted} if booted else {})}
 
@@ -671,7 +678,8 @@ class DutManager:
         plan = inst.boot_plan(method, variant, brk)  # validate first: todo methods fail here with their notes
         if any(st.get("do") == "enter-fdl" or (st.get("do") == "reset" and not st.get("when"))
                for st in plan["steps"]):
-            b.control.preflight()  # before the artifacts are pulled: a line that cannot be driven fails now
+            with for_board(dut):
+                b.control.preflight()  # before the artifacts are pulled: a line that cannot be driven fails now
         runner = b.runner(self)
         rev, broken = self.loaded_rev, self._catalog_error
 
@@ -870,7 +878,8 @@ class DutManager:
             return {"sha256": sha, "path": str(p), "name": p.name, "size": p.stat().st_size}
 
         if reset:
-            b.control.preflight()  # before any file is fetched
+            with for_board(dut):
+                b.control.preflight()  # before any file is fetched
         runner = b.runner(self)
         names = " ".join(Path(ref["path"]).name for ref in refs)
 
@@ -1021,7 +1030,8 @@ class DutManager:
         if plan:
             pass                    # a plan touches no board: no reset, no download port
         elif hook_based and reset:
-            b.control.preflight()  # the reset this flash starts with can happen: known before the download
+            with for_board(dut):
+                b.control.preflight()  # the reset this flash starts with can happen: known before the download
         elif hook_based:
             b.runner(self).require_download_port()   # --no-reset: the board is in download mode now, or no download
         max_bytes = int(self.flash_cfg.get("max_package_bytes") or flashpkg.DEFAULT_MAX_BYTES)
@@ -1310,8 +1320,11 @@ class DutManager:
         lease_info = self.leases.view(dut)
         if lease_info:
             self.leases.release(dut, lease, force=True)
-        self._rebuild()
-        self.boards[new].control.setup()
+        # The board's own control path for both ids: its old lines are being taken down and its record's now carry the
+        # new name, and its new aliases are made before anyone may hold the new name.
+        with for_board([dut, new]):
+            self._rebuild()
+            self.boards[new].control.setup()
         self.slots.note(self.boards[new].spec.console_alias, "renamed", dut=new, old=dut)
         self._event("renamed", dut=new, old=dut)
         return {**self.status(new), "renamed_from": dut,
@@ -1385,8 +1398,10 @@ class DutManager:
         return {"duts": [{k: s.raw[k] for k in keep if k in s.raw} for s in self.registry.all().values()]}
 
     def _drop_aliases(self, dut: str) -> None:
+        # The board's own aliases go with its record (removed, renamed, re-pointed): its own path, not someone else's.
         try:
-            self.ctx.service("gpio").alias_delete(dut, prefix=True)
+            with for_board(dut):
+                self.ctx.service("gpio").alias_delete(dut, prefix=True)
         except BspError:
             pass
 
@@ -1533,7 +1548,8 @@ class DutManager:
         before = self._usb_now()
         mark = b.console.mark()
         log(f"refresh {dut}: reset into download mode")
-        b.control.enter_fdl(log, b.runner(self).download_evidence(mark))
+        with for_board([dut, name] if name else [dut]):
+            b.control.enter_fdl(log, b.runner(self).download_evidence(mark))
         # The board's download port: where it was, or, after re-cabling, the one port that just enumerated.
         deadline, usb, text, products = time.monotonic() + 30, None, "", ""
         while time.monotonic() < deadline:

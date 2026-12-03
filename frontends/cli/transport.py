@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from core import naming, proc
+from core import caller, naming, proc
 
 # never route boardctrl traffic through an HTTP proxy from the environment
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -37,9 +37,12 @@ class Unreachable(Exception):
 class HttpTransport:
     kind = "http"
 
-    def __init__(self, url: str, token: str | None = None):
+    def __init__(self, url: str, token: str | None = None, leases: str | None = None):
         self.url = url.rstrip("/")
         self.token = token
+        # The lease tokens this client holds (`dut acquire` remembers them): a board's own control lines are changed
+        # by whoever holds its lease, and the host token says nothing about which board.
+        self.leases = leases or None
 
     @property
     def label(self) -> str:
@@ -61,6 +64,8 @@ class HttpTransport:
             req.add_header("Content-Type", "application/json")
         if self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
+        if self.leases:
+            req.add_header(caller.PRESENTED, self.leases)
         try:
             with _OPENER.open(req, timeout=timeout) as r:
                 return json.loads(r.read() or b"null")
@@ -142,10 +147,12 @@ def _sha256(path: str) -> str:
 class SshTransport:
     kind = "ssh"
 
-    def __init__(self, target: str, port: int = 8765, token: str | None = None):
+    def __init__(self, target: str, port: int = 8765, token: str | None = None, leases: str | None = None):
         self.target = target
         self.port = port
         self.token = token
+        # The lease tokens this client holds, as for HttpTransport.
+        self.leases = leases or None
 
     @property
     def label(self) -> str:
@@ -163,6 +170,8 @@ class SshTransport:
                "-H", "Content-Type: application/json", "-H", "Accept: application/json"]
         if self.token:
             cmd += ["-H", f"Authorization: Bearer {self.token}"]
+        if self.leases:
+            cmd += ["-H", f"{caller.PRESENTED}: {self.leases}"]
         cmd += ["--data-binary", "@-", f"http://127.0.0.1:{self.port}{path}"]
         return _ssh_base(self.target) + [" ".join(_q(c) for c in cmd)]
 

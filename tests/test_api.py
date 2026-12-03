@@ -117,3 +117,16 @@ def test_the_web_ui_works_under_a_proxy_prefix(client):
     assert client.get(f"{prefix}/", headers={"X-Forwarded-Prefix": prefix}).status_code == 200
     css = client.get(f"{prefix}/static/style.css", headers={"X-Forwarded-Prefix": prefix})
     assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
+
+
+def test_a_boards_own_line_needs_its_lease(client):
+    """The host token gets a request in; only the board's lease gets it onto the board's own reset line."""
+    from core import caller
+    token = client.post("/api/v1/tools/dut_acquire", json={"dut": "mock-board", "holder": "alice", "ttl": 60}).json()["result"]["token"]
+    r = client.post("/api/v1/button/mock-board/reset/click", json={"ms": 5})
+    assert r.status_code == 403 and "mock-board" in r.json()["error"]["message"]
+    assert "acquire" in r.json()["error"]["hint"]
+    r = client.post("/api/v1/button/mock-board/reset/click", json={"ms": 5}, headers={caller.PRESENTED: token})
+    assert r.status_code == 200 and r.json()["result"]["state"] == "released"
+    # A line that is no board's stays free, leased boards or not.
+    assert client.post("/api/v1/gpio/P33/set", json={"level": "low"}).status_code == 200

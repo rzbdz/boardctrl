@@ -100,6 +100,17 @@ class LeaseManager:
         with self._lock:
             return any(lease.get("token") == token for lease in self._leases.values() if lease["expires"] > time.time())
 
+    def held_by(self, tokens: Any) -> list[str]:
+        """The resources whose live lease one of `tokens` (an iterable) is: what a caller may change besides the lines
+        of boards nobody holds. Never raises; an empty set of tokens may change nothing a board's lease guards."""
+        wanted = set(tokens or ())
+        if not wanted:
+            return []
+        now = time.time()
+        with self._lock:
+            return sorted(rid for rid, lease in self._leases.items()
+                          if lease["expires"] > now and lease.get("token") in wanted)
+
     def check(self, rid: str, token: str | None) -> dict[str, Any]:
         """Require a live lease held with `token` for a mutating operation."""
         cur = self._live(rid)

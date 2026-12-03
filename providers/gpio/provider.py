@@ -38,6 +38,9 @@ def setup(ctx: HostContext, api: Any, config: dict[str, Any]) -> None:
         pinmux=PinmuxInspector(debugfs),
         max_pulse_ms=int(config.get("max_pulse_ms", 60_000)),
         claims_path=ctx.module_state_dir("gpio") / "claims.json",
+        # Read when a board's line is changed, after every setup: the DUT manager's leases, published under
+        # `dut_manager`. A host without a DUT manager guards nothing.
+        leases=lambda: getattr(ctx.services.get("dut_manager"), "leases", None),
     )
     api.service("gpio", service)
     api.add_commands(build_commands(service))

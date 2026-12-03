@@ -17,7 +17,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from frontends.cli.remotes import Remote, RemoteError, RemoteStore
 from frontends.cli.transport import Unreachable
@@ -62,6 +62,26 @@ class LeaseBook:
         if self.enabled and self.data.pop(key, None) is not None:
             self._save()
 
+    def drop_token(self, token: str | None) -> None:
+        """Forget a lease by its token: what a board's release names (the token, not the book's key)."""
+        if not self.enabled or not token:
+            return
+        gone = [k for k, e in self.data.items() if e.get("token") == token]
+        for key in gone:
+            del self.data[key]
+        if gone:
+            self._save()
+
+    def tokens(self) -> str | None:
+        """The live tokens to present on every request (`X-Boardctrl-Lease`), so a host's own check of a board's
+        lease lets its holder through whatever verb they use; `$BOARDCTRL_LEASE` counts for a stateless caller."""
+        now = time.time()
+        held = [e["token"] for e in self.data.values() if e.get("expires", 0) > now and e.get("token")]
+        env = naming.get("BOARDCTRL_LEASE")
+        if env:
+            held.append(env)
+        return " ".join(dict.fromkeys(held)) or None
+
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
@@ -87,9 +107,9 @@ class HostHandle:
         return self.transport.request("GET", path, timeout=timeout)
 
 
-def connect(remote: Remote, quick: float = 2.0) -> HostHandle:
+def connect(remote: Remote, quick: float = 2.0, leases: str | None = None) -> HostHandle:
     errors = []
-    for t in remote.transports():
+    for t in remote.transports(leases):
         try:
             if t.kind == "http" and not t.reachable(quick):
                 errors.append(f"{t.label}: no route")
@@ -105,11 +125,16 @@ def connect(remote: Remote, quick: float = 2.0) -> HostHandle:
 
 
 class Fleet:
-    def __init__(self, store: RemoteStore, selector: str | None, url: str | None, token: str | None):
+    def __init__(self, store: RemoteStore, selector: str | None, url: str | None, token: str | None,
+                 leases: str | None = None, leases_now: Callable[[], str | None] | None = None):
         self.store = store
         self.selector = selector
         self.url = url
         self.token = token
+        # What to present as lease tokens: the ones held when the fleet was made, and, where the book can tell later
+        # (a command that just took a board's lease), the ones held then.
+        self.leases = leases
+        self.leases_now = leases_now
         self.errors: dict[str, str] = {}
         self._hosts: list[HostHandle] | None = None
         self.mode = "remote"
@@ -139,7 +164,7 @@ class Fleet:
 
             def one(r: Remote):
                 try:
-                    return connect(r)
+                    return connect(r, leases=self._leases())
                 except Unreachable as e:
                     self.errors[r.name] = str(e.reason)
                     return None
@@ -152,6 +177,9 @@ class Fleet:
                 self.errors["registry"] = self.store.registry_error
             self._hosts = out
         return self._hosts
+
+    def _leases(self) -> str | None:
+        return self.leases_now() if self.leases_now else self.leases
 
     def require(self) -> list[HostHandle]:
         hs = self.hosts()

@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         except RemoteError as e:
             return _fail(g, {"code": "remote", "message": e.message, "hint": e.hint}, EXIT_USAGE)
 
-    fleet = Fleet(store, g.remote, g.url, g.token)
+    fleet = Fleet(store, g.remote, g.url, g.token, leases=book.tokens(), leases_now=book.tokens)
     if rest[0] in CLIENT_GROUPS:
         parser = _client_parser()
         trailing = None

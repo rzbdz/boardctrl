@@ -15,6 +15,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
+from core.caller import for_board
 from core.errors import InvalidRequest, BspError
 from core.providers import PROVIDERS
 from core.dut.contracts import ControlBackend, Ready
@@ -37,18 +38,21 @@ class GpioRelayControl(ControlBackend):
 
     def setup(self) -> None:
         gpio = self._gpio()
-        for role in ("reset", "fdl"):
-            line = self.cfg.get(role) or {}
-            if not line.get("pin"):
-                continue
-            changes = {k: line[k] for k in ("mode", "active_low", "drive") if k in line}
-            changes.setdefault("mode", "relay")
-            gpio.configure(line["pin"], changes)
-            gpio.alias_add(self._alias(role), line["pin"], tags=f"dut,{self.dut.id},{role}",
-                           owner="dut", note=f"{self.dut.id} {role} line", replace=True)
-        if self.cfg.get("reset", {}).get("pin"):
-            # idle = released; for push-pull relay mode that drives the inactive level
-            gpio.switch(self._alias("reset"), "off")
+        # Setting a board's lines up is this board's own control path, before its lease is known: a line its own
+        # aliases already point at is this board's, whoever happens to hold it while its record is (re)built.
+        with for_board(_boards_of(self.dut, gpio)):
+            for role in ("reset", "fdl"):
+                line = self.cfg.get(role) or {}
+                if not line.get("pin"):
+                    continue
+                changes = {k: line[k] for k in ("mode", "active_low", "drive") if k in line}
+                changes.setdefault("mode", "relay")
+                gpio.configure(line["pin"], changes)
+                gpio.alias_add(self._alias(role), line["pin"], tags=f"dut,{self.dut.id},{role}",
+                               owner="dut", note=f"{self.dut.id} {role} line", replace=True)
+            if self.cfg.get("reset", {}).get("pin"):
+                # idle = released; for push-pull relay mode that drives the inactive level
+                gpio.switch(self._alias("reset"), "off")
 
     def _roles(self) -> list[str]:
         """The lines `reset` and `enter_fdl` drive: the reset line, and the FDL line when a button strategy holds it."""
@@ -104,6 +108,20 @@ class GpioRelayControl(ControlBackend):
                     out[role] = {"error": e.message}
         out["fdl_strategy"] = (self.cfg.get("fdl") or {}).get("strategy", "strapped")
         return out
+
+
+def _boards_of(dut: DutSpec, gpio: Any) -> list[str]:
+    """The board's id, and the id its own reset/FDL aliases still carry (a rename re-points them later): a board's
+    setup is its own path for either."""
+    ids = {dut.id}
+    for role in ("reset", "fdl"):
+        alias = f"{dut.id}/{role}"
+        try:
+            for name in gpio.board_lines(gpio.resolve(alias)):
+                ids.add(name)
+        except BspError:
+            pass
+    return sorted(ids)
 
 
 def build_relay(name: str, dut: DutSpec, services: Callable[[str], Any],

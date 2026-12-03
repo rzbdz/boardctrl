@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+from core import caller
 from core.alias import Alias, AliasTable
 from core.errors import Conflict, Forbidden, InvalidRequest, NotFound, BspError
 from core.events import EventBus
@@ -117,6 +118,7 @@ class GpioService:
         pinmux: PinmuxInspector | None = None,
         max_pulse_ms: int = 60_000,
         claims_path: Path | None = None,
+        leases: Any = None,
     ):
         self.board = board
         self.backend = backend
@@ -124,6 +126,9 @@ class GpioService:
         self.store = store or ConfigStore(None)
         self.pinmux = pinmux or PinmuxInspector(None)
         self.max_pulse_ms = max_pulse_ms
+        # The DUT manager's leases (read when asked: the publisher may not exist yet): the lines a board's own aliases
+        # point at belong to whoever holds that board's lease.
+        self._leases = leases or (lambda: None)
         self._pin_locks: dict[str, threading.Lock] = {}
         self._runtime: dict[str, ChannelRuntime] = {}
         self._channels: dict[str, Channel] = {}
@@ -255,6 +260,40 @@ class GpioService:
         if holder:
             raise Conflict(f"pin {_pin_text(pin)} is claimed by {holder!r}; it cannot be {what}",
                            hint=f"release it first: `boardctrl gpio claim release {holder}`")
+        self._board_guard(pin, what)
+
+    # ============================================================== leases
+    def board_lines(self, pin: HeaderPin) -> list[str]:
+        """The boards whose control lines this pin is (`<dut>/reset`, `<dut>/fdl`: aliases tagged `dut,<id>,<role>`)."""
+        return sorted({a.name.split("/", 1)[0] for a in self.aliases.for_target(pin.key)
+                       if a.tags and "dut" in a.tags and "/" in a.name and a.name.split("/", 1)[0]})
+
+    def _board_guard(self, pin: HeaderPin, what: str) -> None:
+        """A line of a board's own control path (reset, download, power) is whoever holds that board's lease's.
+
+        The host token gets any caller past the host; it says nothing about which board. A board nobody holds keeps
+        its lines free (setting one up is how a board is tested before it is registered), but once its reset or
+        download line is the board's, changing one is the lease holder's alone. A call made inside a board's own
+        control path (`dut reset`, `dut boot`) has already checked that lease, and is let through.
+        """
+        boards = self.board_lines(pin)
+        leases = self._leases() if boards else None
+        if not boards or leases is None:
+            return
+        held = [board for board in boards if leases.view(board)]
+        if not held or caller.acting_for(held):
+            return
+        asked = caller.presented()
+        allowed = set(leases.held_by(asked)) if asked is not None else set()
+        if all(board in allowed for board in held):
+            return
+        said = f"（{held[0]} 是 {leases.view(held[0]).get('holder')} 租着的）"
+        raise Forbidden(
+            f"pin {_pin_text(pin)} ({pin.label}) is {held[0]}'s own control line; it cannot be {what} without that board's lease{said}",
+            hint=f"`boardctrl dut acquire {held[0]} --holder <you>` and send the token (X-Boardctrl-Lease, --lease, or "
+                 f"BOARDCTRL_LEASE for this host's commands); the board's own `dut reset` is let through already",
+            details={"boards": held, "line": _pin_text(pin)},
+        )
 
     # ================================================================ lookup
     def _config_for(self, key: str) -> ChannelConfig:
@@ -494,6 +533,7 @@ class GpioService:
         ch = self.channel(target)
         if ch.pin.key in self.protected:
             raise Forbidden(f"pin {ch.pin.number} is protected by the host config")
+        self._board_guard(ch.pin, "released")
         lock = self._acquire(ch)
         try:
             self.backend.free(ch.gpio)
@@ -571,6 +611,13 @@ class GpioService:
         return view
 
     def alias_delete(self, name: str, prefix: bool = False) -> list[dict[str, Any]]:
+        if prefix:
+            going = self.aliases.list(prefix=name)
+        else:
+            going = [a for a in [self.aliases.get(name)] if a]
+        for alias in going:
+            if alias.tags and "dut" in alias.tags:
+                self._board_guard(self._pin_by_key(alias.target), "unbound")
         gone = self.aliases.delete(name, prefix)
         for a in gone:
             self.bus.publish("gpio.alias.deleted", alias=a.name, target=a.target)

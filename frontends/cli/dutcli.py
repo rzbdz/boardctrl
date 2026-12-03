@@ -170,8 +170,10 @@ def dut_cmd(fleet: Fleet, args, book: LeaseBook) -> tuple[Any, str]:
         book.put(f"dut:{dut}", r["token"], r["expires_in_s"], host=h.id, holder=r["holder"])
         return r, f"leased {dut} on {h.id} to {r['holder']} for {r['expires_in_s']}s\ntoken: {r['token']}"
     if c == "release":
-        r = _ok(h, h.call("dut_release", {"dut": dut, "lease": _lease(args, book, dut), "force": args.force}))
+        token = _lease(args, book, dut)
+        r = _ok(h, h.call("dut_release", {"dut": dut, "lease": token, "force": args.force}))
         book.drop(f"dut:{dut}")
+        book.drop_token(token)          # the token goes with the lease: it must not be presented afterwards
         return r, f"{dut}: {'released' if r['released'] else r.get('message')}"
     if c == "reset":
         r = _ok(h, h.call("dut_reset", {"dut": dut, "lease": _lease(args, book, dut), "fdl": not args.no_fdl},
@@ -278,9 +280,11 @@ def dut_cmd(fleet: Fleet, args, book: LeaseBook) -> tuple[Any, str]:
         r = _ok(h, h.call("dut_remove", {"dut": dut, "force": args.force}))
         return r, f"removed {dut} from {h.id}"
     if c == "rename":
-        r = _ok(h, h.call("dut_rename", {"dut": dut, "new": args.new, "console": args.console,
-                                          "lease": _lease(args, book, dut)}, timeout=120))
+        token = _lease(args, book, dut)
+        r = _ok(h, h.call("dut_rename", {"dut": dut, "new": args.new, "console": args.console, "lease": token},
+                          timeout=120))
         book.drop(f"dut:{dut}")
+        book.drop_token(token)          # a rename drops the host's lease too
         return r, f"renamed {dut} -> {args.new} on {h.id}" + (f" ({r['note']})" if r.get("note") else "") \
             + "\n" + _status_text(r)
     if c == "set":
