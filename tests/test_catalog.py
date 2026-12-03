@@ -1,5 +1,6 @@
 """The registry's SDK catalog: versioned documents, conflicts, validation, distribution to hosts."""
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -167,6 +168,33 @@ def test_cli_edit_round_trip_uses_the_revision_in_the_file(tmp_path, monkeypatch
         assert main(["catalog", "put", "bsp-a", "-f", str(f)]) == 1                    # same stale file again
         assert "changed since revision 0" in capsys.readouterr().err
         assert reg.get("/api/v1/catalog/history?ref=bsp-a").json()["result"][0]["author"] == "claude:cli"
+
+
+def test_a_registry_that_cannot_be_reached_answers_from_the_cached_catalog_and_says_so(tmp_path, monkeypatch, capsys):
+    from frontends.cli import catalogcli
+
+    def unreachable(*_a, **_k):
+        raise catalogcli.Unreachable("http://registry.invalid", "no route to host")
+
+    monkeypatch.setattr(catalogcli.HttpTransport, "request", unreachable)
+    monkeypatch.setenv("BOARDCTRL_REGISTRY", "http://registry.invalid")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    tag = f"catalog-{hashlib.sha1(b'http://registry.invalid').hexdigest()[:10]}"
+    cache = tmp_path / "cache" / "boardctrl" / tag
+    materialize({"rev": 7, "docs": [{"kind": "instances", "id": "bsp-a", "text": "id: bsp-a\nsoc: soc-a\n"}]}, cache)
+
+    notes: list[str] = []
+    assert catalogcli.registry_layer(notes) == cache                  # the last copy, not None
+    assert len(notes) == 1 and "unreachable" in notes[0] and tag in notes[0]
+
+    notes.clear()
+    assert catalogcli.registry_layer(notes) == cache
+    assert notes, "a second read from the copy says so again"
+
+    # Without a copy, nothing is answered from: an empty catalog is worse than the error.
+    other = tmp_path / "cache2"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(other))
+    assert catalogcli.registry_layer([]) is None
 
 
 def test_a_host_reports_site_edits_the_registry_overrides(tmp_path, store):

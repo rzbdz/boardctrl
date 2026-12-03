@@ -34,23 +34,33 @@ def registry_url(store: RemoteStore | None = None) -> str | None:
         return None
 
 
-def registry_layer() -> Path | None:
+def registry_layer(stale: list[str] | None = None) -> Path | None:
     """The registry's catalog as a local catalog root, fetched when it changed; the last copy when the
-    registry cannot be reached; None without a registry."""
+    registry cannot be reached; None without a registry.
+
+    When the registry cannot be reached and a copy is used, a line saying so is added to `stale` (if given), and
+    printed to stderr otherwise: a command answering from an old catalog must say it did."""
     from core.hostregistry.catalog import layer_rev, materialize
 
     url = registry_url()
     if not url:
         return None
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / naming.CMD / \
-        f"catalog-{hashlib.sha1(url.encode()).hexdigest()[:10]}"
+    tag = f"catalog-{hashlib.sha1(url.encode()).hexdigest()[:10]}"
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / naming.CMD / tag
     try:
         r = HttpTransport(url).request("GET", "/api/v1/catalog/snapshot", timeout=8)
         if (r or {}).get("ok") and r["result"]["rev"] != layer_rev(cache):
             cache.parent.mkdir(parents=True, exist_ok=True)
             materialize(r["result"], cache)
-    except Unreachable:
-        pass
+    except Unreachable as e:
+        if cache.is_dir():
+            # An old catalog is better than none, but a command answering from it must say which copy it read.
+            note = (f"registry {url} unreachable ({e.reason}); using this machine's cached catalog copy {tag} "
+                    f"(it may not be the newest)")
+            if stale is not None:
+                stale.append(note)
+            else:
+                print(note, file=sys.stderr)
     return cache if cache.is_dir() else None
 
 
@@ -85,6 +95,15 @@ def registry_files(sync: bool = True) -> Path | None:
         except Exception:  # noqa: BLE001 - offline, or a registry without shared files: keep what we have
             pass
     return cache if cache.is_dir() else None
+
+
+def registry_files_stale(note: list[str]) -> None:
+    """Whether the shared SoC facts and hooks are present with the cached catalog, adding a line to `note` when they
+    are not: a catalog whose SoC facts or hooks are missing plans a boot against half a picture."""
+    url = registry_url()
+    if url and registry_files(sync=False) is None:
+        note.append(f"the shared SoC facts and hooks of registry {url} are not cached on this machine: "
+                    "a recipe that needs them may not find them")
 
 
 def _author(args) -> str:

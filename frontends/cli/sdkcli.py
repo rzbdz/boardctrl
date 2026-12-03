@@ -35,11 +35,15 @@ def catalog() -> SdkCatalog:
     from core.site import layered
 
     roots = layered("sdk")
-    from frontends.cli.catalogcli import registry_layer
+    from frontends.cli.catalogcli import registry_files_stale, registry_layer
 
-    layer = registry_layer()                 # the registry's catalog above the site, when there is a registry
+    stale: list[str] = []
+    layer = registry_layer(stale)            # the registry's catalog above the site, when there is a registry
     if layer:
         roots.append(layer)
+        registry_files_stale(stale)          # a cached catalog whose SoC facts and hooks are missing is half a picture
+    for note in stale:
+        print(note, file=sys.stderr)
     if naming.get("BOARDCTRL_SDK_CATALOG"):
         roots.append(Path(naming.get("BOARDCTRL_SDK_CATALOG")))
     return SdkCatalog(roots)
