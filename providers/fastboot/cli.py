@@ -135,6 +135,10 @@ class FastbootDownload(DownloadPort):
         super().__init__(spec, config)
         self.fb = Fastboot(str(self.config.get("usb") or getattr(spec, "usb", "") or ""), binary)
 
+    # Where Linux keeps each USB device's own number (the fastboot's own default): read at each ask, so a test, or a
+    # host whose bus is somewhere else, points it elsewhere after the port was made. The path's directory holds `devnum`.
+    USB_DEVICES = Fastboot.USB_DEVICES
+
     @property
     def usb(self) -> str:
         return self.fb.usb
@@ -151,7 +155,7 @@ class FastbootDownload(DownloadPort):
         if not port:
             return None
         try:
-            return (self.fb.root_hubs / port / "devnum").read_text().strip() or None
+            return (Path(self.USB_DEVICES) / port / "devnum").read_text().strip() or None
         except OSError:
             return None
 
