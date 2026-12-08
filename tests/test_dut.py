@@ -1196,18 +1196,19 @@ def test_spacemit_pkg_plans_a_package_without_touching_the_board(tmp_path):
     assert (nor["id"], nor["size"], block["id"], block["size"]) == ("partition_4M.json", 4 * M, "partition_universal.json", None)
     assert nor["label"].startswith("NOR") and block["label"].startswith("block")
     assert nor["partitions"] == [
-        {"name": "fsbl", "offset": 128 * K, "size": 512 * K, "image": "factory/FSBL.bin", "payload": 400, "selectable": True},
-        {"name": "env", "offset": 640 * K, "size": 64 * K, "image": "env.bin", "payload": 100, "selectable": True},
-        {"name": "uboot", "offset": 2112 * K, "size": None, "image": "u-boot.itb", "payload": 900, "selectable": True}]
+        {"name": "fsbl", "offset": 128 * K, "size": 512 * K, "image": "factory/FSBL.bin", "payload": 400, "selectable": True, "hidden": False},
+        {"name": "env", "offset": 640 * K, "size": 64 * K, "image": "env.bin", "payload": 100, "selectable": True, "hidden": False},
+        {"name": "uboot", "offset": 2112 * K, "size": None, "image": "u-boot.itb", "payload": 900, "selectable": True, "hidden": False}]
     rootfs = block["partitions"][-1]
     assert rootfs == {"name": "rootfs", "offset": 12 * M + 256 * M, "size": None, "image": None, "payload": None,
-                      "selectable": False}
+                      "selectable": False, "hidden": False}
+    # `hidden` is the vendor's mark for the boot chain's own partitions; it is reported, not left out: goflash
+    # writes a hidden partition like any other, so a page shows it (labelled) and a person may choose it alone.
+    assert block["partitions"][0]["hidden"] is True and block["partitions"][1]["hidden"] is False
     assert not (tmp_path / "fastboot.log").exists()
-    # A board boots from its NOR flash or its eMMC/SD: each medium is offered by name, with the layout it writes.
-    assert [(p["id"], p["label"], p["layout"]) for p in plan["presets"]] == [
-        ("nor", "NOR 启动", "partition_4M.json"), ("block", "eMMC/SD", "partition_universal.json")]
-    assert plan["presets"][0]["partitions"] == ["fsbl", "env", "uboot"]
-    assert plan["presets"][1]["partitions"] == ["env", "bootfs"]
+    # No presets: which layouts are written is goflash's own choice from the sizes the board reports, so there is
+    # nothing to pick between — a person chooses partitions, not media.
+    assert "presets" not in plan
     assert [m["kind"] for m in plan["media"]] == ["nor", "emmc"]
 
 

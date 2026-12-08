@@ -20,12 +20,12 @@ With `"check": true` it only says whether it can run here (fastboot found), touc
 {"ready": true} or {"ready": false, "reason", "hint"}.
 With `"plan": true` it reads the unpacked package (`package_dir`) and says what flashing it would write, touching
 nothing: {"plan": {"package", "media": [{"id", "label", "size", "partitions": [{"name", "offset", "size",
-"image", "payload", "selectable"}]}], "partial": true, "notes": [...]}} (bytes; null where the layout leaves it
-open). Every layout in the package is listed: which one is written is chosen from the sizes the board reports.
-`args.only` (partition names) flashes only those partitions, on each medium whose layout has one; a medium with
-none of them is left alone. A name no layout has is refused with the names there are. `args.layout` (a layout's
-file name) writes that layout's medium alone: a preset says both, so picking "NOR boot" for a board whose medium is
-a disk is refused here, with what the board has.
+"image", "payload", "selectable", "hidden"}]}], "partial": true, "notes": [...]}} (bytes; null where the layout
+leaves it open). Every layout in the package is listed: which one is written is chosen from the sizes the board
+reports. `hidden` is the vendor's mark for the boot chain's own partitions; they are written like any other and are
+listed as choosable. `args.only` (partition names) flashes only those partitions, on each medium whose layout has
+one; a medium with none of them is left alone. A name no layout has is refused with the names there are.
+`args.layout` (a layout's file name) writes that layout's medium alone, refusing a medium the board does not have.
 """
 import json
 import os
@@ -174,9 +174,11 @@ def plan(req):
             size, given = nbytes(p.get("size")), nbytes(p.get("offset"))
             offset = given if given is not None else at
             chosen = image_of(work, p)
+            # `hidden` is the vendor's mark for a system partition (the boot chain's own): goflash writes it like any
+            # other, so it stays choosable; the plan only says which ones are the system's, for a page to label them.
             parts.append({"name": str(p.get("name")), "offset": offset, "size": size,
                           "image": chosen, "payload": os.path.getsize(os.path.join(work, chosen)) if chosen else None,
-                          "selectable": bool(chosen)})
+                          "selectable": bool(chosen), "hidden": bool(p.get("hidden"))})
             at = offset + size if offset is not None and size is not None else None
         sized = name[len("partition_"):-len(".json")]
         medium = nbytes(sized) if re.fullmatch(r"\d+[KMGT]", sized) else None
@@ -190,39 +192,13 @@ def plan(req):
     notes.append("with chosen partitions, each medium holding one has its layout written again first; the other "
                  "media are left alone")
     print(json.dumps({"plan": {"package": os.path.basename(os.path.normpath(work)), "media": media,
-                               "partial": True, "presets": presets_of(media), "notes": notes}}))
+                               "partial": True, "notes": notes}}))
     return 0
 
 
 def medium_kind(medium):
     """Which medium a layout is for: the NOR flash (`mtd`), or a block device (`gpt`)."""
     return "NOR" if "(mtd)" in medium["label"] else "block"
-
-
-def presets_of(media):
-    """The selections worth offering by name, one per medium: a board boots from its NOR flash or from its eMMC/SD,
-    and the package carries a layout for each. Picking one is picking both the medium and those partitions, instead
-    of reading every layout's names.
-
-    Each preset says the layout it writes, so a board whose medium is not the one picked is told so rather than given
-    a partition list that belongs to another medium. A package with a single medium has nothing to choose between."""
-    kinds = {medium_kind(m) for m in media}
-    if len(kinds) < 2:
-        return []
-    presets = []
-    for kind in ("NOR", "block"):
-        chosen = [m for m in media if medium_kind(m) == kind]
-        if not chosen:
-            continue
-        names = []
-        for m in chosen:
-            names.extend(p["name"] for p in m["partitions"] if p["selectable"] and p["name"] not in names)
-        label = "NOR 启动" if kind == "NOR" else "eMMC/SD"
-        about = (f"只刷 NOR 上那套（{', '.join(m['id'] for m in chosen)}）" if kind == "NOR"
-                 else f"只刷块设备上那套（{', '.join(m['id'] for m in chosen)}）")
-        presets.append({"id": "nor" if kind == "NOR" else "block", "label": label, "about": about,
-                        "layout": chosen[0]["id"], "partitions": names})
-    return presets
 
 
 def main():
