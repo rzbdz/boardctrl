@@ -233,9 +233,12 @@ def dut_cmd(fleet: Fleet, args, book: LeaseBook) -> tuple[Any, str]:
         r = _ok(h, h.call("dut_confirm", {"dut": dut, "note": " ".join(args.note or []), "request": args.request}))
         if r.get("repeat"):
             how = {"detected": "the board showed it on its own", "expired": "nobody did it in time",
-                   "superseded": "the board was asked again after it", "by a person": "confirmed by a person"}.get(
+                   "superseded": "the board was asked again after it", "by a person": "confirmed by a person",
+                   "gone": "nothing is waiting for a person any more"}.get(
                        r.get("how") or "by a person", r.get("how"))
-            return r, f"{dut}: nothing to confirm — request {r['request']} was already answered ({how}, {r['waited_s']}s)"
+            req = f"request {r['request']} — " if r.get("request") else ""
+            waited = f", {r['waited_s']}s" if r.get("waited_s") is not None else ""
+            return r, f"{dut}: already settled — {req}{how}{waited} (nothing left to do)"
         return r, f"{dut}: confirmed '{r['confirmed']}' after {r['waited_s']}s; the waiting job continues"
     if c == "boot":
         out = sys.stderr if args.json else sys.stdout

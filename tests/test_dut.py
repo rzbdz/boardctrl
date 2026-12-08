@@ -695,8 +695,8 @@ def test_human_backend_detects_the_board_itself_and_times_out():
     # The error says a person was needed, so an agent asks one instead of rewiring the host.
     assert "reset by a person (no relay)" in e.value.message and "nobody did 'reset'" in e.value.message
     assert "ask a person" in e.value.hint and "rebuild" not in e.value.hint
-    with pytest.raises(NotFound):
-        att.confirm("slot-1")                        # nothing pending any more
+    # Nothing pending any more: a click that arrives late is answered as settled, not as a failure.
+    assert att.confirm("slot-1")["how"] == "gone"
 
 
 def test_human_probe_pairs_the_console_that_speaks_with_the_usb_port_that_appears(tmp_path, monkeypatch):
@@ -1427,9 +1427,15 @@ def test_confirm_names_the_request_and_a_repeat_is_idempotent():
     # A second click on the same page button: still the same answer, never NotFound.
     assert att.confirm("slot-1", "", request=req)["repeat"]
 
-    # An unknown request id is the one thing that is still an error, and it says what is waiting.
+    # An id nobody is waiting for while no ask is pending either: the click is answered as spent, not as a failure.
+    spent = att.confirm("slot-1", request="nope")
+    assert spent["repeat"] and spent["how"] == "gone" and spent["request"] == "nope"
+    # A request with nothing pending at all is the same: a host restarted, the page still had its button.
+    assert att.confirm("slot-2")["how"] == "gone"
+    # A wrong id while something IS waiting is refused, and says what it waits for now.
+    att.request("slot-3", "enter download mode", "please")
     with pytest.raises(NotFound) as e:
-        att.confirm("slot-1", request="nope")
+        att.confirm("slot-3", request="nope")
     assert "not waiting" in e.value.message and "boardctrl dut status" in e.value.hint
 
 

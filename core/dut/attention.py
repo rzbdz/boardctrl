@@ -5,7 +5,8 @@ asks and confirms. Every request has an id that travels with it (page, CLI, `att
 the request it answers: the same id twice is idempotent — a person clicking 「我做好了」 after the host already saw the
 board arrive is told it was confirmed, not that nothing was waiting. A confirmation without an id answers whatever
 is waiting for that DUT now. Answered requests are kept (bounded) so a late or repeated confirmation still
-resolves to what it answered.
+resolves to what it answered; one that arrives for an ask no longer pending at all (a host that restarted since) is
+answered as spent, never as a failure — the person did what was asked.
 """
 
 from __future__ import annotations
@@ -45,19 +46,23 @@ class Attention:
     def confirm(self, dut: str, note: str = "", request: str | None = None) -> dict[str, Any]:
         with self._lock:
             p = self._pending.get(dut)
+            # A click that arrives after the ask already ended is the normal case, not an error: the wait it answers
+            # may have ended just before (the board arrived on its own, a person clicked twice, the host restarted),
+            # and the page that drew the button cannot know. It is answered as a spent ask — `repeat` with the reason,
+            # and the request id it answered — so a person is told what happened instead of a failure for doing the
+            # right thing. A wrong id when something IS waiting is still refused, with what it is.
             if request:
-                # The request id is the trace: an answered one (the board arrived first, or a second click)
-                # resolves to what it answered instead of failing.
                 done = self._answered.get(dut, {}).get(request)
                 if done:
                     return {**done, "repeat": True}
-                if not p or p["id"] != request:
+                if not p:
+                    return self._spent(dut, request, "gone")
+                if p["id"] != request:
                     raise NotFound(f"{dut}: request {request} is not waiting for a person",
-                                   hint="the page's 「我做好了」 goes stale once the board was already seen; "
-                                        "`boardctrl dut status` shows what is waiting now, if anything")
+                                   hint=f"request {p['id']} is what {dut} waits for now; "
+                                        "`boardctrl dut status` shows it")
             if not p:
-                raise NotFound(f"{dut}: nothing is waiting for a person",
-                               hint="confirm only after boardctrl asked for an action (see `boardctrl dut status`)")
+                return self._spent(dut, None, "gone")
             result = {"dut": dut, "request": p["id"], "confirmed": p["action"],
                       "waited_s": round(time.time() - p["since"], 1), "repeat": False, "how": "by a person"}
             self._answered.setdefault(dut, {})[p["id"]] = result
@@ -66,6 +71,11 @@ class Attention:
         p["event"].set()
         self._publish("attention.confirmed", dut=dut, id=p["id"], action=p["action"], note=note)
         return result
+
+    def _spent(self, dut: str, request: str | None, how: str) -> dict[str, Any]:
+        """A confirmation for an ask that is no longer pending and was not kept as answered (a host that restarted, an
+        ask asked before this host's memory of answered ones): said plainly, and not a failure."""
+        return {"dut": dut, "request": request, "confirmed": None, "waited_s": None, "repeat": True, "how": how}
 
     def clear(self, dut: str, ev: threading.Event) -> None:
         with self._lock:
