@@ -20,10 +20,10 @@ With `"check": true` it only says whether it can run here (fastboot found), touc
 {"ready": true} or {"ready": false, "reason", "hint"}.
 With `"plan": true` it reads the unpacked package (`package_dir`) and says what flashing it would write, touching
 nothing: {"plan": {"package", "media": [{"id", "label", "size", "partitions": [{"name", "offset", "size",
-"image", "payload", "selectable", "hidden"}]}], "partial": true, "notes": [...]}} (bytes; null where the layout
+"image", "payload", "selectable", "system"}]}], "partial": true, "notes": [...]}} (bytes; null where the layout
 leaves it open). Every layout in the package is listed: which one is written is chosen from the sizes the board
-reports. `hidden` is the vendor's mark for the boot chain's own partitions; they are written like any other and are
-listed as choosable. `args.only` (partition names) flashes only those partitions, on each medium whose layout has
+reports. `system` marks the boot chain's own partitions (the vendor's layout calls the mark `hidden`); they are
+written like any other and are listed as choosable. `args.only` (partition names) flashes only those partitions, on each medium whose layout has
 one; a medium with none of them is left alone. A name no layout has is refused with the names there are.
 `args.layout` (a layout's file name) writes that layout's medium alone, refusing a medium the board does not have.
 """
@@ -174,11 +174,11 @@ def plan(req):
             size, given = nbytes(p.get("size")), nbytes(p.get("offset"))
             offset = given if given is not None else at
             chosen = image_of(work, p)
-            # `hidden` is the vendor's mark for a system partition (the boot chain's own): goflash writes it like any
-            # other, so it stays choosable; the plan only says which ones are the system's, for a page to label them.
+            # The vendor's layout marks the boot chain's own partitions (`hidden`): goflash writes such a partition
+            # like any other, so it stays choosable; the plan reports the mark as `system`, for a page to label them.
             parts.append({"name": str(p.get("name")), "offset": offset, "size": size,
                           "image": chosen, "payload": os.path.getsize(os.path.join(work, chosen)) if chosen else None,
-                          "selectable": bool(chosen), "hidden": bool(p.get("hidden"))})
+                          "selectable": bool(chosen), "system": bool(p.get("hidden"))})
             at = offset + size if offset is not None and size is not None else None
         sized = name[len("partition_"):-len(".json")]
         medium = nbytes(sized) if re.fullmatch(r"\d+[KMGT]", sized) else None
