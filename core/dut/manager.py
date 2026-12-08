@@ -1736,17 +1736,25 @@ def _sizes_of_images(plan: dict[str, Any], path: Path, pkg_dir: Path, flashpkg: 
     wrapper = flashpkg.top_dir_of(list(sizes)) if sizes else ""
     for medium in plan.get("media") or []:
         for part in medium.get("partitions") or []:
-            if part.get("payload") is not None or not part.get("image"):
+            if not part.get("image"):
                 continue
-            name = str(part["image"])
-            for candidate in (name, f"{wrapper}/{name}" if wrapper else None):
-                if candidate and candidate in sizes:
-                    part["payload"] = sizes[candidate]
+            # A layout can name several files for one partition (a builder composed them): the plan names the last,
+            # and a size is that of the first the archive holds.
+            image = part["image"]
+            names = [str(image)] if isinstance(image, str) else [str(x) for x in image or []]
+            for name in reversed(names) or [None]:
+                if name is None:
                     break
-            else:
-                on_disk = pkg_dir / name
-                if on_disk.exists():
-                    part["payload"] = on_disk.stat().st_size
+                for candidate in (name, f"{wrapper}/{name}" if wrapper else None):
+                    if candidate and candidate in sizes:
+                        part["payload"] = sizes[candidate]
+                        break
+                else:
+                    on_disk = pkg_dir / name
+                    if on_disk.exists():
+                        part["payload"] = on_disk.stat().st_size
+                if part.get("payload") is not None:
+                    break
 
 
 def _partition_names(value: list[str] | str | None) -> list[str]:

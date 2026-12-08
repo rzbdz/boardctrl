@@ -1212,6 +1212,25 @@ def test_spacemit_pkg_plans_a_package_without_touching_the_board(tmp_path):
     assert [m["kind"] for m in plan["media"]] == ["nor", "emmc"]
 
 
+def test_spacemit_pkg_plans_a_package_read_for_its_layouts_alone(tmp_path):
+    """A plan of a package unpacked only for its layouts: every partition the layout names an image for is still
+    selectable (the host takes the image's size from the archive), and one the layout writes nothing for is not."""
+    import subprocess
+
+    pkg = _spacemit_pkg_dir(tmp_path)
+    for image in ("factory/FSBL.bin", "env.bin", "u-boot.itb", "bootfs.vfat"):   # unpacked for the layouts, no images
+        (pkg / image).unlink()
+    hook = ROOT / "platforms" / "spacemit" / "hooks" / "flash" / "spacemit-pkg"
+    req = {"plan": True, "package_dir": str(pkg), "usb": "usb:9-9", "fastboot": str(tmp_path / "no-fastboot")}
+    r = subprocess.run([sys.executable, str(hook)], input=json.dumps(req), capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    plan = json.loads(r.stdout.strip().splitlines()[-1])["plan"]
+    nor, block = plan["media"]
+    assert [(p["name"], p["image"], p["payload"], p["selectable"]) for p in nor["partitions"]] == [
+        ("fsbl", "factory/FSBL.bin", None, True), ("env", "env.bin", None, True), ("uboot", "u-boot.itb", None, True)]
+    assert [(p["name"], p["image"], p["selectable"]) for p in block["partitions"] if not p["selectable"]] == [("rootfs", None, False)]
+
+
 def test_spacemit_pkg_writes_one_layout_alone_when_a_preset_names_it(tmp_path):
     """`args.layout`: the preset's medium, and only it; a board without that medium is told so before anything is
     written, rather than handed another medium's partitions."""

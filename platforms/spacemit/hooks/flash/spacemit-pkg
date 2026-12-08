@@ -160,6 +160,14 @@ def image_of(work, p):
     return next((n for n in reversed(names) if os.path.exists(os.path.join(work, n))), None)
 
 
+def image_of_named(p):
+    """The file a partition's layout says it is written from even when it is not unpacked here (the last of a list):
+    a plan of a package read for its layouts alone still says what it would write."""
+    image = p.get("image")
+    names = [image] if isinstance(image, str) else [str(x) for x in image or []]
+    return names[-1] if names else None
+
+
 def plan(req):
     """What flashing the package would write, read from its layouts: nothing is touched."""
     work = req.get("package_dir")
@@ -176,9 +184,12 @@ def plan(req):
             chosen = image_of(work, p)
             # The vendor's layout marks the boot chain's own partitions (`hidden`): goflash writes such a partition
             # like any other, so it stays choosable; the plan reports the mark as `system`, for a page to label them.
+            # A plan of a package unpacked for its layouts alone: an image the layout names is one it writes even
+            # when its bytes were not unpacked (the host reads their size from the archive), so it stays choosable.
+            named = image_of_named(p)
             parts.append({"name": str(p.get("name")), "offset": offset, "size": size,
-                          "image": chosen, "payload": os.path.getsize(os.path.join(work, chosen)) if chosen else None,
-                          "selectable": bool(chosen), "system": bool(p.get("hidden"))})
+                          "image": chosen or named, "payload": os.path.getsize(os.path.join(work, chosen)) if chosen else None,
+                          "selectable": bool(chosen or named), "system": bool(p.get("hidden"))})
             at = offset + size if offset is not None and size is not None else None
         sized = name[len("partition_"):-len(".json")]
         medium = nbytes(sized) if re.fullmatch(r"\d+[KMGT]", sized) else None
