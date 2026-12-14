@@ -258,10 +258,13 @@ def dut_cmd(fleet: Fleet, args, book: LeaseBook) -> tuple[Any, str]:
                 "port_timeout": args.port_timeout}))
             print(f"{dut} @ {h.id}: boot {len(refs)} file(s) job {r['job']}", file=out, flush=True)
         else:
-            r = _ok(h, h.call("dut_boot", {"dut": dut, "sdk": args.sdk, "method": args.method,
-                                            "variant": args.variant, "brk": args.brk, "boot_args": args.boot_args,
-                                            "dry_run": getattr(args, "dry_run", False),
-                                            "lease": _lease(args, book, dut)}))
+            # Only send `dry_run` when asked for: a host from before it (an older boardctrld tree) refuses a parameter
+            # its command spec does not list, and an ordinary boot must not break because the CLI is newer.
+            body = {"dut": dut, "sdk": args.sdk, "method": args.method, "variant": args.variant, "brk": args.brk,
+                    "boot_args": args.boot_args, "lease": _lease(args, book, dut)}
+            if getattr(args, "dry_run", False):
+                body["dry_run"] = True
+            r = _ok(h, h.call("dut_boot", body))
             if r.get("dry_run"):
                 return r, _dry_run_text(dut, h.id, r)
             print(f"{dut} @ {h.id}: boot {args.sdk} [{args.method}] job {r['job']}", file=out, flush=True)

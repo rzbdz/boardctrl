@@ -18,3 +18,39 @@ def test_hosts_report_their_cache():
         {"host": "h3", "error": "connection refused"},
     ]
     assert "UNREACHABLE" in text
+
+
+def test_a_plain_sdk_boot_does_not_send_dry_run_to_the_host(monkeypatch):
+    """An ordinary `dut boot --sdk` omits `dry_run`, because a host on an older boardctrl tree refuses a parameter its
+    command spec does not list; `--dry-run` is sent only when asked for."""
+    class Host:
+        id = "h1"
+
+        def __init__(self):
+            self.calls = []
+
+        def call(self, cmd, args=None, timeout=None):
+            self.calls.append((cmd, dict(args or {})))
+            if cmd == "dut_boot":
+                if args.get("dry_run"):
+                    return {"ok": True, "result": {"dry_run": True, "dut": "b1", "sdk": "x", "method": "load", "steps": []}}
+                return {"ok": True, "result": {"job": "j1"}}
+            return {"ok": True, "result": {}}
+
+    host = Host()
+    monkeypatch.setattr(dutcli, "_resolve", lambda fleet, ref, c: (host, "b1", None))
+    book = SimpleNamespace(get=lambda key: None)
+
+    def args(dry_run):
+        return SimpleNamespace(dut="b1", dut_cmd="boot", sdk="x", files=None, method="load", variant=None, brk=None,
+                               boot_args=None, dry_run=dry_run, no_wait=True, timeout=10, lease=None, json=False)
+
+    dutcli.dut_cmd(None, args(False), book)
+    boot = [a for c, a in host.calls if c == "dut_boot"][-1]
+    assert "dry_run" not in boot and boot["dut"] == "b1" and boot["sdk"] == "x"
+
+    host.calls.clear()
+    out, text = dutcli.dut_cmd(None, args(True), book)
+    boot = [a for c, a in host.calls if c == "dut_boot"][-1]
+    assert boot["dry_run"] is True
+    assert out["dry_run"] is True and "dry run, nothing ran" in text
