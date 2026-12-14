@@ -457,6 +457,19 @@ def test_run_steps_logs_the_exact_fastboot_command_it_issues(tmp_path):
     assert "fastboot -s usb:2-1.2 oem speed:super-speed" in joined
 
 
+def test_a_file_boot_logs_the_exact_fastboot_commands_it_issues(tmp_path):
+    """Feedback #107/#109: `boot <board> <files>` is visible step by step too, not only SDK recipe boots."""
+    con = FakeConsole(tmp_path)
+    fb = FakeFastboot(con)
+    lines: list[str] = []
+    files = [{"name": "FSBL.bin", "path": "/tmp/FSBL.bin", "sha256": "0" * 64, "size": 1}]
+    BootRunner("b1", FakeControl(con), fb, con, FakeStore()).run_files(files, lines.append, first_wait=0, later_wait=0,
+                                                                       port_timeout=0.2, poll=0.02)
+    joined = "\n".join(lines)
+    assert "fastboot -s usb:2-1.2 stage /tmp/FSBL.bin" in joined
+    assert "fastboot -s usb:2-1.2 continue" in joined
+
+
 def test_an_oem_at_the_spl_brings_uboot_up_on_the_peer_path(tmp_path):
     """`oem speed:super-speed` before U-Boot is staged is the order that works: the recipe's own wait for U-Boot's
     fastboot finds it on the USB 3 half of its connector, says so, and every stage after it — the kernel — goes to

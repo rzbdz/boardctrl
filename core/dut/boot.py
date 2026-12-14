@@ -620,7 +620,9 @@ class BootRunner:
             if fresh:
                 raise _BackInDownload(fresh)
             ts = time.monotonic()
+            log(f"{label}: fastboot {self._fb_args()} stage {f['path']}")
             self.fb.cmd("stage", f["path"], timeout=stage_timeout)
+            log(f"{label}: fastboot {self._fb_args()} continue")
             try:
                 self.fb.cmd("continue", timeout=30)
             except HardwareError:
