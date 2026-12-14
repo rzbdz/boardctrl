@@ -61,6 +61,10 @@ class BootRunner:
         # A run-scoped kernel command line, overriding what any hook step's recipe carries as args.boot_args: a person
         # adds maxcpus=1 or a dyndbg term for one boot without editing the recipe or rebuilding the kernel.
         self.boot_args: str | None = None
+        # Which gadget answered a `--no-reset` check: the boot ROM (`bootrom`) or a U-Boot already running (`uboot`).
+        # Set by `require_download_port`; a recipe that reloads through a boot ROM resets first, so it is only `uboot`
+        # for a load that continues into files a U-Boot is already waiting for.
+        self.gadget: str | None = None
 
     # ------------------------------------------------------------ waits --
     def wait_fastboot(self, product: str, timeout: float, log: Log,
@@ -148,19 +152,35 @@ class BootRunner:
 
     def require_download_port(self) -> dict[str, str]:
         """The board's download device as it is now, for work that does not reset it first (`--no-reset`): on the
-        bus, and in the download mode its SoC declares when it declares one."""
+        bus, and in the download mode its SoC declares when it declares one.
+
+        The port is one of two gadgets: the SoC's boot ROM `DFU download`, or a U-Boot's own `Android Fastboot`
+        (a board whose U-Boot is already running speaks the same stage/continue/oem verbs). Either does for loading
+        files; which one it is says whether a recipe's boot-ROM-only steps (an `enter-fdl`, a `reset`) still apply."""
         st = self._port()
         if not st:
             raise HardwareError(f"{self.dut_id}: no download port on {self.fb.usb}",
                                 hint=f"put it in download mode first (`boardctrl dut reset {self.dut_id}`), or drop --no-reset")
-        want = self.download_mode.get("fastboot")
-        if want and not re.search(want, st.get("product", "")):
+        products = self._products()
+        if not any(re.search(product, st.get("product", "")) for product in products):
             raise HardwareError(
                 f"{self.dut_id}: {self.fb.usb} has {st.get('product') or '(no product)'!r} on it "
-                f"({st.get('serial') or 'no serial'}), not the download mode /{want}/",
+                f"({st.get('serial') or 'no serial'}), not a download mode (/{'|'.join(products) or 'any fastboot'}/)",
                 hint=f"the board is in another stage: put it in download mode first (`boardctrl dut reset {self.dut_id}`), "
-                     "or drop --no-reset", details={"device": st, "download_mode": want})
+                     "or drop --no-reset", details={"device": st, "download_mode": products})
+        # Which gadget: the boot ROM answers for a download recipe's own reset; a U-Boot's gadget does not.
+        self.gadget = "uboot" if re.search(self.UBOOT_GADGET, st.get("product", "")) else "bootrom"
         return st
+
+    # A U-Boot's own fastboot gadget (its console shows as `Android Fastboot`; the product the bus reports differs by
+    # build and is not the boot ROM's declared mode), as against the boot ROM's own `DFU download`.
+    UBOOT_GADGET = r"Android Fastboot"
+
+    def _products(self) -> list[str]:
+        """The fastboot products that count as a download port here: the SoC's boot ROM, and a U-Boot's own gadget."""
+        want = self.download_mode.get("fastboot")
+        return [*([want] if want else []), self.UBOOT_GADGET]
+
 
     def enter_fdl(self, log: Log, timeout: float = 30) -> None:
         mark = self.console.mark()

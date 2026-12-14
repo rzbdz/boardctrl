@@ -907,16 +907,19 @@ def test_a_relay_reset_needs_fresh_download_mode_evidence(tmp_path):
     assert lines[-1] == "board in download mode on usb:2-1.2 (DFU download)"
 
 
-def test_no_reset_needs_the_declared_download_mode_on_the_bus(tmp_path):
-    """--no-reset: what is on the bus must be the download mode the SoC declares, else it fails naming it."""
+def test_no_reset_accepts_the_boot_rom_or_a_running_uboot(tmp_path):
+    """--no-reset: the port must be a download port — the SoC's boot ROM, or a U-Boot already in its fastboot gadget
+    (a board a recipe loaded U-Boot onto, or one left at its U-Boot prompt). Anything else fails, naming both."""
     con = FakeConsole(tmp_path)
     fb = FakeFastboot(con)
     runner = BootRunner("b1", FakeControl(con), fb, con, FakeStore(), download_mode={"fastboot": "DFU"})
-    assert runner.require_download_port()["product"] == "DFU download"
-    fb.product = "Android Fastboot"
+    assert runner.require_download_port()["product"] == "DFU download" and runner.gadget == "bootrom"
+    fb.product = "Android Fastboot"                # a U-Boot's own gadget: stage/continue work on it too
+    assert runner.require_download_port()["product"] == "Android Fastboot" and runner.gadget == "uboot"
+    fb.product = "Some phone"                      # neither: refused, naming both it accepts
     with pytest.raises(HardwareError) as e:
         runner.require_download_port()
-    assert "'Android Fastboot'" in e.value.message and "not the download mode /DFU/" in e.value.message
+    assert "'Some phone'" in e.value.message and "/DFU|Android Fastboot/" in e.value.message
     assert "drop --no-reset" in e.value.hint
     fb.product = None
     with pytest.raises(HardwareError) as e:

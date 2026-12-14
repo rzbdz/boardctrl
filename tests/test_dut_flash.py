@@ -529,18 +529,30 @@ def test_a_busy_reset_line_fails_the_flash_before_anything_is_fetched(host, web)
 
 
 def test_no_reset_flash_fails_before_the_job_when_the_board_is_in_another_stage(host, web, monkeypatch):
-    """--no-reset: the device on the bus is not the SoC's download mode: refused before anything is fetched, naming
-    what is there."""
+    """--no-reset: the device on the bus is neither the SoC's download mode nor a U-Boot's gadget: refused before
+    anything is fetched, naming what is there."""
     fb = host.tmp / "bin" / "fastboot"
-    fb.write_text("#!/bin/sh\n[ \"$1\" = devices ] && printf 'abc\\tAndroid Fastboot\\n    usb:0-0\\n'\necho OKAY\n")
+    fb.write_text("#!/bin/sh\n[ \"$1\" = devices ] && printf 'abc\\tSome phone\\n    usb:0-0\\n'\necho OKAY\n")
     (web.root / "big.tgz").write_bytes(b"x" * 10)
     token = _call(host, "dut_acquire", dut="mock-board", holder="t", ttl=60)["token"]
     e = _call(host, "dut_flash", dut="mock-board", package=f"{web.url}/big.tgz", flasher="fake", lease=token,
               reset=False)
     assert e["code"] == "hardware_error", e
-    assert "'Android Fastboot'" in e["message"] and "not the download mode" in e["message"]
+    assert "'Some phone'" in e["message"] and "not a download mode" in e["message"]
     assert "drop --no-reset" in e["hint"]
     assert not list((host.tmp / "state").rglob("big.tgz"))
+
+
+def test_no_reset_flash_accepts_a_running_uboot_gadget(host, web):
+    """--no-reset with a U-Boot already in its fastboot gadget: a download port, so the flash goes ahead (it starts the
+    job rather than refusing)."""
+    fb = host.tmp / "bin" / "fastboot"
+    fb.write_text("#!/bin/sh\n[ \"$1\" = devices ] && printf 'abc\\tAndroid Fastboot\\n    usb:0-0\\n'\necho OKAY\n")
+    (web.root / "p.zip").write_bytes(_zip({"fastboot.yaml": b"actions: []\n"}))
+    token = _call(host, "dut_acquire", dut="mock-board", holder="t", ttl=60)["token"]
+    r = _call(host, "dut_flash", dut="mock-board", package=f"{web.url}/p.zip", flasher="fake", lease=token,
+              reset=False)
+    assert r["job"], r
 
 
 def test_cancel_with_nothing_running_names_the_boards_last_job(host):
@@ -758,3 +770,4 @@ def test_a_hook_is_told_the_hook_search_path(host, tmp_path):
     mod = host.app.state.hub.modules["dut"]
     got = mod.hooks.run("flash", "telling", {})
     assert str(host.tmp / "hooks") in got.data["dirs"].split(":")
+
