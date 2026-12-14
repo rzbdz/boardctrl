@@ -119,24 +119,49 @@ def sdk_list(args) -> tuple[Any, str]:
     return items, _table(rows)
 
 
+def _layout(i) -> dict[str, dict[str, Any]]:
+    """Each component's directory in the SDK tree and the git branch it is on, read from the build server when it can
+    be reached: a component the tree does not have is said so, not listed as if it were there."""
+    components = i.component_dirs()
+    try:
+        answer = helper(i, "layout", components=components, timeout=30)
+    except BspError:
+        return {c: {**v, "exists": None, "branch": None} for c, v in components.items()}
+    return answer.get("components", {})
+
+
 def sdk_show(args) -> tuple[Any, str]:
     i = catalog().get(args.sdk)
+    layout = _layout(i)
     out = {**i.summary(), "dev_projects": i.dev_projects, "artifacts": i.artifacts(),
+           "component_dirs": layout,
            "shares_workspace_with": [x for x in sharing(catalog(), i.workspace.id) if x != i.id],
            "boot_notes": {m: b.notes for m, b in i.boot.items()},
            "breakers": {m: i.breakers(m) for m in i.boot}}
-    text = "\n".join([f"{i.id}: {out['description']}",
-                      f"  server     : {i.server.id} ({i.server.ssh})  path {i.path}",
-                      f"  soc        : {i.soc}   workspace: {i.workspace.id}"
-                      + (f" (shared with {', '.join(out['shares_workspace_with'])}: one lease covers all)"
-                         if out["shares_workspace_with"] else ""),
-                      f"  components : {', '.join(out['components'])}",
-                      f"  dev repos  : {', '.join(i.dev_projects)}",
-                      "  working in : any directory under path is this SDK's — see `boardctrl sdk where <dir>`",
-                      f"  boot       : " + ", ".join(f"{m}={s}" for m, s in out['boot'].items()),
-                      *[f"  break      : {m}: {', '.join(b)}" for m, b in out["breakers"].items() if b],
-                      "  artifacts  :", *[f"    {r:<11} {p}" for r, p in out["artifacts"].items()]])
-    return out, text
+    text_lines = [f"{i.id}: {out['description']}",
+                  f"  server     : {i.server.id} ({i.server.ssh})  path {i.path}",
+                  f"  soc        : {i.soc}   workspace: {i.workspace.id}"
+                  + (f" (shared with {', '.join(out['shares_workspace_with'])}: one lease covers all)"
+                     if out["shares_workspace_with"] else ""),
+                  f"  components : {', '.join(out['components'])}",
+                  f"  dev repos  : {', '.join(i.dev_projects)}",
+                  "  working in : any directory under path is this SDK's — see `boardctrl sdk where <dir>`",
+                  "  component dirs (where each component is built; editing there edits this SDK):"]
+    for comp in sorted(layout):
+        entry = layout[comp]
+        d = entry.get("dir") or "."
+        full = i.path.rstrip("/") + "/" + d
+        if entry.get("exists") is False:
+            text_lines.append(f"    {comp:<12} {d:<18} (not in the tree right now)")
+        elif entry.get("branch"):
+            text_lines.append(f"    {comp:<12} {d:<18} branch {entry['branch']}" + (f" @{entry['head']}" if entry.get("head") else ""))
+        else:
+            text_lines.append(f"    {comp:<12} {d:<18}" + ("" if entry.get("exists") else " (not listed)"))
+        text_lines.append(f"                 {full}")
+    text_lines += ["  boot       : " + ", ".join(f"{m}={s}" for m, s in out['boot'].items()),
+                   *[f"  break      : {m}: {', '.join(b)}" for m, b in out["breakers"].items() if b],
+                   "  artifacts  :", *[f"    {r:<11} {p}" for r, p in out["artifacts"].items()]]
+    return out, "\n".join(text_lines)
 
 
 def sdk_where(args) -> tuple[Any, str]:
@@ -202,6 +227,7 @@ def sdk_acquire(args, book) -> tuple[Any, str]:
                      + (f", stashed local changes as {rec['stash'][:12]}" if rec.get("stash") else ", clean")
                      + f" -> now on {res['branch']}")
     lines.append(f"edit under {i.server.id}:{i.path}/{projects[0]} , then `boardctrl sdk build {i.id} <component>`")
+    lines.append("a lease only keeps others from building in the tree meanwhile; editing or building by hand needs none")
     return res, "\n".join(lines)
 
 

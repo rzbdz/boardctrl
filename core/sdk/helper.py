@@ -386,9 +386,31 @@ def op_artifacts(req):
     return {"artifacts": out, "job": job, "now": int(time.time())}
 
 
+def op_layout(req):
+    """Which component directories exist in the SDK tree on this server and the branch each git checkout is on:
+    `components` maps component -> dir from the catalog; a missing dir, or a dir that is not a git checkout, is said
+    as it is rather than guessed."""
+    components = {}
+    for comp, info in sorted((req.get("components") or {}).items()):
+        d = info.get("dir") or "."
+        full = os.path.join(req["path"], d)
+        entry = {"dir": d, "exists": os.path.isdir(full), "repo": info.get("repo")}
+        if entry["exists"]:
+            try:
+                if os.path.exists(os.path.join(full, ".git")):
+                    entry["branch"] = git(full, "rev-parse", "--abbrev-ref", "HEAD")
+                    entry["head"] = git(full, "rev-parse", "--short", "HEAD")
+                else:
+                    entry["branch"] = None
+            except Exception as e:  # noqa: BLE001
+                entry["error"] = str(e)
+        components[comp] = entry
+    return {"components": components, "path": req["path"]}
+
+
 OPS = {"exec": op_exec, "get": op_get, "put": op_put, "status": op_status, "acquire": op_acquire, "release": op_release,
        "build_start": op_build_start, "build_poll": op_build_poll, "jobs": op_jobs,
-       "artifacts": op_artifacts}
+       "artifacts": op_artifacts, "layout": op_layout}
 
 
 def main():

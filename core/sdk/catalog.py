@@ -197,6 +197,48 @@ class Instance:
         roles = {**self.family.roles, **(self.raw.get("artifacts") or {})}
         return {r: f"{self.artifact_dir()}/{f.format(plat=self.raw.get('plat', ''))}" for r, f in roles.items()}
 
+    def component_dirs(self) -> dict[str, dict[str, str | None]]:
+        """Where each component is built, as far as the catalog says: a directory a `build.pre` or target names
+        (`cd linux-6.18/rootfs-cpio`), else a dev repo named like the component (`linux-6.18` for `kernel`,
+        `uboot-2022.10` for `uboot`), else the component's own name at the root. `repo` is the dev project the
+        directory belongs to, when it is one. What the build server's tree actually holds is read by the `layout`
+        helper op, which starts from this."""
+        pre = self.raw.get("build", {}).get("pre") or {}
+        table = self.targets()
+        found: dict[str, dict[str, str | None]] = {}
+        for comp in sorted(table):
+            where = None
+            work = str(pre.get(comp) or "")
+            m = re.search(r"\bcd\s+([^\s&;|()]+)", work)
+            if m:
+                where = m.group(1).strip("'\"")
+            if not where:
+                m = re.search(r"(?:-C|--directory=?)\s+([^\s&;|()]+)|\bcd\s+([^\s&;|()]+)", str(table[comp]))
+                if m:
+                    where = (m.group(1) or m.group(2)).strip("'\"")
+            if where:
+                where = where.rstrip("/")
+            else:
+                like = [p for p in self.dev_projects if p != "." and (p == comp or p.startswith(comp + "-") or p.startswith(comp + "."))]
+                if like:
+                    # A repo named like the component: the kernel's `linux-6.18`, U-Boot's `uboot-2022.10`.
+                    where = sorted(like)[0]
+                else:
+                    # A dev repo whose name starts with the component's stem (`linux` for `kernel`): `linux-6.6`.
+                    stem = "linux" if comp.startswith("kernel") else None
+                    like = [p for p in self.dev_projects if p != "." and stem and (p == stem or p.startswith(stem + "-") or p.startswith(stem + "."))]
+                    if like:
+                        where = sorted(like)[0]
+                    elif comp in ("all",):
+                        where = "."
+                    else:
+                        where = comp
+            repo = next((p for p in self.dev_projects if p != "." and (where == p or where.startswith(p.rstrip("/") + "/"))), None)
+            if repo is None and "." in self.dev_projects:
+                repo = "."
+            found[comp] = {"dir": where, "repo": repo}
+        return found
+
     # ------------------------------------------------------------- boot --
     def breakers(self, method: str) -> list[str]:
         """Where a recipe can stop early (`breaker: NAME` on a step), in order: for debugging that stage on its own."""

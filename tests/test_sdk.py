@@ -223,3 +223,53 @@ def test_a_boot_step_reads_as_the_command_it_runs(cat):
     assert cont["command"] == "fastboot -s <usb> continue"
     waited = next(s for s in shown if s["do"] == "wait")
     assert waited.get("product") and "command" not in waited   # a wait names a product, not a command
+
+
+def test_component_dirs_map_each_component_to_its_directory(cat, tmp_path):
+    from core.sdk.catalog import SdkCatalog
+    # A dev repo named like the component is where it is built: `linux` for the kernel; its own name otherwise.
+    dirs = cat.get("bsp-a").component_dirs()
+    assert dirs["kernel"]["dir"] == "linux" and dirs["kernel"]["repo"] == "linux"
+    assert dirs["uboot"]["dir"] == "uboot" and dirs["uboot"]["repo"] is None
+    # A build.pre naming the directory the kernel is built in is used as it is, and a dev repo named like the
+    # component's directory (`linux-6.18` for `kernel`, `uboot-2022.10` for `uboot`) is matched by its stem.
+    root = tmp_path / "sdk"
+    (root / "instances").mkdir(parents=True)
+    (root / "servers").mkdir()
+    (root / "servers" / "s.yaml").write_text("id: s\nhost: h.example.test\nuser: u\n")
+    (root / "families").mkdir()
+    (root / "families" / "make-bsp.yaml").write_text((ROOT / "families" / "make-bsp.yaml").read_text())
+    (root / "instances" / "k2.yaml").write_text(
+        "id: k2\nfamily: make-bsp\nserver: s\npath: /w\nsoc: k3\ndev_projects: [linux-6.18]\n"
+        "build: {pre: {kernel: 'cd linux-6.18/rootfs && pack'}}\n"
+        "boot: {load: {status: todo, steps: []}, download: {status: todo, steps: []}}\n")
+    cfg = SdkCatalog(root).get("k2").component_dirs()
+    assert cfg["kernel"]["dir"] == "linux-6.18/rootfs" and cfg["kernel"]["repo"] == "linux-6.18"
+    # With no build.pre, a dev repo `linux-6.18` is still found as the kernel's directory.
+    (root / "instances" / "k2.yaml").write_text(
+        "id: k2\nfamily: make-bsp\nserver: s\npath: /w\nsoc: k3\ndev_projects: [linux-6.18]\n"
+        "boot: {load: {status: todo, steps: []}, download: {status: todo, steps: []}}\n")
+    cfg = SdkCatalog(root).get("k2").component_dirs()
+    assert cfg["kernel"]["dir"] == "linux-6.18" and cfg["kernel"]["repo"] == "linux-6.18"
+
+
+def test_sdk_show_lists_each_component_directory_and_branch(monkeypatch, tmp_path):
+    from frontends.cli import sdkcli
+    from core.sdk.catalog import SdkCatalog
+    cat = SdkCatalog(ROOT)
+    monkeypatch.setattr(sdkcli, "catalog", lambda: cat)
+
+    def fake_helper(inst, op, timeout=120, **args):
+        assert op == "layout"
+        return {"components": {
+            "kernel": {"dir": "linux-6.18", "exists": True, "repo": "linux-6.18", "branch": "k3-dev", "head": "abc1234"},
+            "uboot": {"dir": "uboot-2022.10", "exists": True, "repo": "uboot-2022.10", "branch": "k3-dev", "head": "def5678"},
+            "opensbi": {"dir": "opensbi", "exists": False, "repo": None},
+        }}
+    monkeypatch.setattr(sdkcli, "helper", fake_helper)
+    out, text = sdkcli.sdk_show(type("A", (), {"sdk": "bsp-a"})())
+    assert "(where each component is built" in text
+    assert "uboot-2022.10" in text and "/home/dev/work/bsp-a/uboot-2022.10" in text
+    assert "linux-6.18" in text and "branch k3-dev" in text
+    assert "opensbi" in text and "not in the tree right now" in text
+    assert out["component_dirs"]["uboot"]["branch"] == "k3-dev"
