@@ -207,32 +207,31 @@ class Instance:
         table = self.targets()
         found: dict[str, dict[str, str | None]] = {}
         for comp in sorted(table):
+            # A dev repo named like the component (or its stem: `linux` for `kernel`) is where that component lives and
+            # is edited; a build.pre step that `cd`s into a subdirectory of it (`linux-6.18/rootfs-cpio` to pack an
+            # initramfs) is not a different component directory.
             where = None
-            work = str(pre.get(comp) or "")
-            m = re.search(r"\bcd\s+([^\s&;|()]+)", work)
-            if m:
-                where = m.group(1).strip("'\"")
+            like = [p for p in self.dev_projects if p != "." and (p == comp or p.startswith(comp + "-") or p.startswith(comp + "."))]
+            if not like:
+                stem = "linux" if comp.startswith("kernel") else None
+                like = [p for p in self.dev_projects if p != "." and stem and (p == stem or p.startswith(stem + "-") or p.startswith(stem + "."))]
+            if like:
+                where = sorted(like)[0]
+            if not where:
+                work = str(pre.get(comp) or "")
+                m = re.search(r"\bcd\s+([^\s&;|()]+)", work)
+                if m:
+                    where = m.group(1).strip("'\"")
             if not where:
                 m = re.search(r"(?:-C|--directory=?)\s+([^\s&;|()]+)|\bcd\s+([^\s&;|()]+)", str(table[comp]))
                 if m:
                     where = (m.group(1) or m.group(2)).strip("'\"")
             if where:
                 where = where.rstrip("/")
+            elif comp in ("all",):
+                where = "."
             else:
-                like = [p for p in self.dev_projects if p != "." and (p == comp or p.startswith(comp + "-") or p.startswith(comp + "."))]
-                if like:
-                    # A repo named like the component: the kernel's `linux-6.18`, U-Boot's `uboot-2022.10`.
-                    where = sorted(like)[0]
-                else:
-                    # A dev repo whose name starts with the component's stem (`linux` for `kernel`): `linux-6.6`.
-                    stem = "linux" if comp.startswith("kernel") else None
-                    like = [p for p in self.dev_projects if p != "." and stem and (p == stem or p.startswith(stem + "-") or p.startswith(stem + "."))]
-                    if like:
-                        where = sorted(like)[0]
-                    elif comp in ("all",):
-                        where = "."
-                    else:
-                        where = comp
+                where = comp
             repo = next((p for p in self.dev_projects if p != "." and (where == p or where.startswith(p.rstrip("/") + "/"))), None)
             if repo is None and "." in self.dev_projects:
                 repo = "."

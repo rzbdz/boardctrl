@@ -243,8 +243,10 @@ def test_component_dirs_map_each_component_to_its_directory(cat, tmp_path):
         "id: k2\nfamily: make-bsp\nserver: s\npath: /w\nsoc: k3\ndev_projects: [linux-6.18]\n"
         "build: {pre: {kernel: 'cd linux-6.18/rootfs && pack'}}\n"
         "boot: {load: {status: todo, steps: []}, download: {status: todo, steps: []}}\n")
+    # The dev repo `linux-6.18` is the kernel's checkout even when build.pre cd's into a subdirectory to pack an
+    # initramfs (`linux-6.18/rootfs-cpio`): editing the kernel is editing `linux-6.18`.
     cfg = SdkCatalog(root).get("k2").component_dirs()
-    assert cfg["kernel"]["dir"] == "linux-6.18/rootfs" and cfg["kernel"]["repo"] == "linux-6.18"
+    assert cfg["kernel"]["dir"] == "linux-6.18" and cfg["kernel"]["repo"] == "linux-6.18"
     # With no build.pre, a dev repo `linux-6.18` is still found as the kernel's directory.
     (root / "instances" / "k2.yaml").write_text(
         "id: k2\nfamily: make-bsp\nserver: s\npath: /w\nsoc: k3\ndev_projects: [linux-6.18]\n"

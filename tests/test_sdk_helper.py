@@ -127,3 +127,9 @@ def test_layout_finds_a_component_directory_named_differently_in_the_tree(tmp_pa
     assert comps["uboot"]["dir"] == "uboot-2022.10" and comps["uboot"]["exists"] and comps["uboot"]["branch"]
     assert comps["kernel"]["dir"] == "linux-6.18" and comps["kernel"]["exists"]
     assert comps["dtb"]["exists"] is False
+    # A repo manifest names the project a component lives in (`tianocore/edk2` is `edk2`).
+    (root / ".repo").mkdir()
+    (root / "tianocore" / "edk2").mkdir(parents=True)
+    (root / ".repo" / "project.list").write_text("linux-6.18\ntianocore/edk2\n")
+    r = call({"op": "layout", "path": str(root), "components": {"edk2": {"dir": "edk2", "repo": None}}})
+    assert r["result"]["components"]["edk2"]["dir"] == "tianocore/edk2" and r["result"]["components"]["edk2"]["exists"]

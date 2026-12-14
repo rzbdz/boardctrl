@@ -402,6 +402,20 @@ def _layout_dir(path, comp, given):
                 if os.path.isdir(os.path.join(path, n)) and (n == stem or n.startswith(stem + "-") or n.startswith(stem + "."))]
         if like:
             return like[0]
+    # A repo tree says where its projects are (`.repo/project.list`, one directory per line): `tianocore/edk2` is the
+    # `edk2` component, `uboot-2022.10` its U-Boot.
+    manifest = os.path.join(path, ".repo", "project.list")
+    if os.path.isfile(manifest):
+        try:
+            with open(manifest, encoding="utf-8", errors="replace") as f:
+                projects = [line.strip().strip("/") for line in f if line.strip()]
+        except OSError:
+            projects = []
+        for proj in projects:
+            base = proj.rsplit("/", 1)[-1]
+            if any(base == stem or base.startswith(stem + "-") or base.startswith(stem + ".") for stem in stems):
+                if os.path.isdir(os.path.join(path, proj)):
+                    return proj
     # A subdirectory the catalog names inside a checkout (`linux-6.18/rootfs-cpio`): its top directory when present.
     head = given.split("/", 1)[0]
     if head and head != "." and os.path.isdir(os.path.join(path, head)):
