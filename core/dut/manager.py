@@ -663,7 +663,7 @@ class DutManager:
         return self.attention.confirm(dut, note or "", request or None)
 
     def boot(self, dut: str, sdk: str, method: str, variant: str | None, lease: str | None, brk: str | None = None,
-             boot_args: str | None = None) -> dict[str, Any]:
+             boot_args: str | None = None, dry_run: bool = False) -> dict[str, Any]:
         b = self.board(dut)
         self.leases.check(dut, lease)
         self._guard_busy(dut)
@@ -676,6 +676,10 @@ class DutManager:
                                  hint=f"supported: {', '.join(self.effective_sdks(b.spec))}; "
                                       f"change with `boardctrl dut set {dut} --sdks ...` (empty = all SDKs of its SoC)")
         plan = inst.boot_plan(method, variant, brk)  # validate first: todo methods fail here with their notes
+        if dry_run:
+            return {"dut": dut, "sdk": sdk, "method": method, "variant": variant, "break": brk,
+                    "steps": [self._step_readable(inst, s) for s in plan["steps"]], "dry_run": True,
+                    "note": "nothing ran: the board was not reset, and no artifact was fetched"}
         if any(st.get("do") == "enter-fdl" or (st.get("do") == "reset" and not st.get("when"))
                for st in plan["steps"]):
             with for_board(dut):
@@ -699,6 +703,54 @@ class DutManager:
                               kind="boot", sdk=sdk, method=method)
         self._event("boot", dut=dut, sdk=sdk, method=method, job=job.id)
         return {"job": job.id, "dut": dut, "sdk": sdk, "method": method, "host": self.ctx.host_id}
+
+    @staticmethod
+    def _step_readable(inst, step: dict[str, Any]) -> dict[str, Any]:
+        """One recipe step as a person reads it: the action, and the exact command it runs (the fastboot verb and its
+        arguments with the artifact's real path), so a boot is not a black box and an SPL-stage verb that is never
+        sent can be seen before the run."""
+        kind = step.get("do")
+        out: dict[str, Any] = {"do": kind}
+        verb: str | None = None
+        if kind == "stage":
+            path = inst.artifacts().get(step.get("artifact"), step.get("artifact"))
+            verb = f"stage {path}"
+            out["artifact"] = step.get("artifact")
+        elif kind == "continue":
+            verb = "continue"
+        elif kind == "oem":
+            verb = f"oem {step.get('cmd')}"
+        elif kind == "flash":
+            verb = f"flash {step.get('partition')} {inst.artifacts().get(step.get('artifact'), step.get('artifact'))}"
+        elif kind == "getvar":
+            verb = f"getvar {step.get('name')}"
+        elif kind == "enter-fdl":
+            out["what"] = "reset into download mode (the SoC's FDL)"
+        elif kind == "reset":
+            out["what"] = "reset"
+        elif kind == "wait":
+            out["what"] = "wait for the console / a fastboot product to match"
+        elif kind == "send":
+            out["what"] = f"type on the console: {step.get('text')!r}"
+        elif kind == "hook":
+            out["what"] = f"run the {step.get('kind', 'flash')} hook {step.get('name')}"
+        elif kind == "settle":
+            out["what"] = f"wait {step.get('seconds')}s ({step.get('why', 'hardware timing')})"
+        elif kind == "boot-media":
+            out["what"] = "boot the board's own media"
+        elif kind == "check":
+            out["what"] = "check the console matches a pattern"
+        for key in ("serial", "fastboot", "timeout", "fail", "when", "only_if", "unless", "optional", "breaker", "why", "args"):
+            if step.get(key) is not None:
+                out[key] = step[key]
+        # A command line it would issue is `stage/continue/oem/flash/getvar`; a `wait` names the fastboot product it waits
+        # for instead (`product`), so the two uses of the word `fastboot` are told apart.
+        if verb:
+            out["command"] = f"fastboot -s <usb> {verb}"
+            out.pop("fastboot", None)
+        elif out.get("fastboot") is not None:
+            out["product"] = out.pop("fastboot")
+        return out
 
     def cancel(self, dut: str, lease: str | None) -> dict[str, Any]:
         """Stop the job running on a DUT (a boot or a flash): `job.cancel` on each, found by the board's name. What

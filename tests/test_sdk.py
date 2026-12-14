@@ -208,3 +208,18 @@ def test_where_names_the_repo_project_a_directory_is(tmp_path, cat):
     answer = where(SdkCatalog(root), str(tree / "uboot-2022.10" / "drivers"))
     assert answer["is_sdk"] and answer["in_sdk"][0]["in_repo_manifest"]["project"] == "uboot-2022.10"
 
+
+
+def test_a_boot_step_reads_as_the_command_it_runs(cat):
+    """A recipe step as a dry run shows it: the fastboot verb and artifact path, so a stage an SPL must get first (an
+    `oem speed`) is seen before the run, not inferred after it fails."""
+    from core.dut.manager import DutManager
+    inst = cat.get("bsp-a")
+    plan = inst.boot_plan("load")
+    shown = [DutManager._step_readable(inst, s) for s in plan["steps"]]
+    stage = next(s for s in shown if s["do"] == "stage" and s["artifact"] == "fsbl")
+    assert stage["command"] == "fastboot -s <usb> stage /home/dev/work/bsp-a/output/FSBL.bin"
+    cont = next(s for s in shown if s["do"] == "continue")
+    assert cont["command"] == "fastboot -s <usb> continue"
+    waited = next(s for s in shown if s["do"] == "wait")
+    assert waited.get("product") and "command" not in waited   # a wait names a product, not a command

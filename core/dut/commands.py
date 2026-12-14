@@ -62,8 +62,10 @@ def build_commands(mod: "DutModule") -> list[Command]:
              Param("method", help="load | download", required=False, default="load", choices=list(BOOT_METHODS)),
              Param("variant", help="e.g. uboot-only", required=False),
              Param("brk", help="stop at a break point of the recipe (debug U-Boot alone, say): boardctrl sdk show lists them", required=False, positional=False),
-             Param("boot_args", help="kernel command line for this boot, overriding what the recipe's hook step carries (e.g. 'maxcpus=1 dyndbg=...')", required=False, positional=False), LEASE],
-            render=lambda r: f"job {r['job']}: {r['dut']} boot {r['sdk']} [{r['method']}]",
+             Param("boot_args", help="kernel command line for this boot, overriding what the recipe's hook step carries (e.g. 'maxcpus=1 dyndbg=...')", required=False, positional=False),
+             Param("dry_run", help="only list what the recipe would do (its fastboot verbs and artifact paths); nothing runs", required=False, positional=False), LEASE],
+            render=lambda r: (f"{r['dut']}: {len(r.get('steps') or [])} step(s), nothing ran (dry run)"
+                              if r.get("dry_run") else f"job {r['job']}: {r['dut']} boot {r['sdk']} [{r['method']}]"),
             description="Pulls the SDK's artifacts from its build server into the host cache, then runs the "
                         "recipe (enter-fdl, stage, continue, waits on serial + fastboot). Background job: the "
                         "CLI follows it and exits non-zero if it fails."),

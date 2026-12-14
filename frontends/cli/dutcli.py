@@ -260,7 +260,10 @@ def dut_cmd(fleet: Fleet, args, book: LeaseBook) -> tuple[Any, str]:
         else:
             r = _ok(h, h.call("dut_boot", {"dut": dut, "sdk": args.sdk, "method": args.method,
                                             "variant": args.variant, "brk": args.brk, "boot_args": args.boot_args,
+                                            "dry_run": getattr(args, "dry_run", False),
                                             "lease": _lease(args, book, dut)}))
+            if r.get("dry_run"):
+                return r, _dry_run_text(dut, h.id, r)
             print(f"{dut} @ {h.id}: boot {args.sdk} [{args.method}] job {r['job']}", file=out, flush=True)
         if args.no_wait:
             return r, f"follow with: boardctrl job get {r['job']} -r {h.id} --wait 30"
@@ -296,6 +299,32 @@ def dut_cmd(fleet: Fleet, args, book: LeaseBook) -> tuple[Any, str]:
         r = _ok(h, h.call("dut_set", {"dut": dut, "lease": _lease(args, book, dut), **fields}, timeout=60))
         return r, f"updated {dut}: {', '.join(r['changed'])}\n" + _status_text(r)
     raise InvalidRequest(f"unknown dut action {c}")
+
+
+def _dry_run_text(dut: str, host: str, r: dict[str, Any]) -> str:
+    """A boot's recipe as it would run: each step and the exact command it issues, so an SPL-stage verb that is never
+    sent, or a step that needs the boot ROM, is seen before the board is touched."""
+    title = r.get("variant") and f" [{r['method']}/{r['variant']}]" or f" [{r['method']}]"
+    lines = [f"{dut} @ {host}: boot {r['sdk']}{title}, {len(r['steps'])} step(s) — dry run, nothing ran"]
+    for n, s in enumerate(r["steps"], 1):
+        what = s.get("command") or s.get("what") or s["do"]
+        extra = ""
+        if s.get("artifact"):
+            extra = f" ({s['artifact']})"
+        if s.get("serial"):
+            extra += f"  until /{s['serial']}/"
+        if s.get("product"):
+            extra += f"  fastboot /{s['product']}/"
+        if s.get("when"):
+            extra += f"  [when {s['when']}]"
+        if s.get("only_if"):
+            extra += f"  [only {s['only_if']}]"
+        if s.get("unless"):
+            extra += f"  [unless {s['unless']}]"
+        if s.get("timeout"):
+            extra += f"  {s['timeout']}s"
+        lines.append(f"  {n:>2}. {s['do']:<10} {what}{extra}")
+    return "\n".join(lines)
 
 
 def follow_job(h: HostHandle, job: str, out, timeout: float, lines: list[str] | None = None) -> tuple[Any, str]:
@@ -942,6 +971,9 @@ def add_parsers(sub) -> None:
     b.add_argument("--boot-args", dest="boot_args", metavar="ARGS",
                    help="kernel command line for this boot, overriding the recipe's hook step (e.g. 'maxcpus=1'); "
                         "handy for trying a term without editing the recipe or rebuilding the kernel")
+    b.add_argument("--dry-run", action="store_true",
+                   help="only list the steps the recipe would run (each fastboot command and artifact path); "
+                        "nothing is fetched or sent, the board is not reset")
     b.add_argument("--no-wait", action="store_true")
     b.add_argument("--timeout", type=float, default=900)
     b.add_argument("--lease")

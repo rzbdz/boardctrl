@@ -771,3 +771,17 @@ def test_a_hook_is_told_the_hook_search_path(host, tmp_path):
     got = mod.hooks.run("flash", "telling", {})
     assert str(host.tmp / "hooks") in got.data["dirs"].split(":")
 
+
+
+def test_boot_dry_run_lists_the_steps_and_touches_nothing(host):
+    """--dry-run: the recipe's steps and the exact fastboot command each runs, with nothing fetched, reset or sent."""
+    mod = host.app.state.hub.modules["dut"]
+    b = mod.board("mock-board")
+    b.spec.raw["sdks"] = ["upstream-a"]             # soc-b: this board's SoC
+    token = _call(host, "dut_acquire", dut="mock-board", holder="t", ttl=60)["token"]
+    r = _call(host, "dut_boot", dut="mock-board", sdk="upstream-a", method="load", lease=token, dry_run=True)
+    assert r["dry_run"] and r["steps"], r
+    assert not r.get("job")                          # no job started
+    stage = next(s for s in r["steps"] if s.get("do") == "stage")
+    assert stage["command"].startswith("fastboot -s <usb> stage ")
+    assert not list((host.tmp / "state").rglob("FSBL.bin"))   # nothing pulled
