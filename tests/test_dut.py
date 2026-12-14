@@ -445,6 +445,18 @@ def test_wait_fastboot_names_the_path_it_began_on(tmp_path):
     assert "did not appear on usb:9-9.9" in e.value.message
 
 
+def test_run_steps_logs_the_exact_fastboot_command_it_issues(tmp_path):
+    """Feedback #107/#109: a boot's log names the fastboot verb and the port it runs on, not only the step number."""
+    con = FakeConsole(tmp_path)
+    fb = FakeFastboot(con)
+    lines = []
+    BootRunner("b1", FakeControl(con), fb, con, FakeStore()).run_steps(_speed_recipe(True), lines.append, arts=ARTS)
+    joined = "\n".join(lines)
+    assert "fastboot -s usb:2-1.2 stage /tmp/FSBL.bin" in joined
+    assert "fastboot -s usb:2-1.2 continue" in joined
+    assert "fastboot -s usb:2-1.2 oem speed:super-speed" in joined
+
+
 def test_an_oem_at_the_spl_brings_uboot_up_on_the_peer_path(tmp_path):
     """`oem speed:super-speed` before U-Boot is staged is the order that works: the recipe's own wait for U-Boot's
     fastboot finds it on the USB 3 half of its connector, says so, and every stage after it — the kernel — goes to

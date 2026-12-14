@@ -361,6 +361,11 @@ class BootRunner:
                     f"{restarts + 1} of {self.MAX_RESTARTS + 1})")
                 begin, since = first_stage, None
 
+    def _fb_args(self) -> str:
+        """How fastboot addresses this board in the log: `-s <usb>` when the board is on a known path."""
+        usb = getattr(self.fb, "usb", None)
+        return f"-s {usb}" if usb else ""
+
     def _run_steps(self, steps: list[dict[str, Any]], log: Log, arts, images, what, since, sdk, artifacts_dir,
                    begin: int = 1, watch: bool = False) -> None:
         arts, images = arts or {}, images or {}
@@ -414,10 +419,12 @@ class BootRunner:
             elif kind == "stage":
                 path, name = self._file(step, arts, images, label)
                 ts = time.monotonic()
+                log(f"{label}: fastboot {self._fb_args()} stage {path}")
                 self.fb.cmd("stage", path, timeout=float(step.get("timeout", 300)))
                 log(f"{label}: staged {name} in {time.monotonic() - ts:.1f}s")
             elif kind == "continue":
                 mark = self.console.mark()
+                log(f"{label}: fastboot {self._fb_args()} continue")
                 try:
                     self.fb.cmd("continue", timeout=30)
                 except HardwareError:
@@ -427,6 +434,7 @@ class BootRunner:
                 # `optional`: the board may not know the verb (a U-Boot without it answers "unrecognized command"),
                 # and the step is then a preference the board does not have, not a failed boot.
                 try:
+                    log(f"{label}: fastboot {self._fb_args()} oem {step['cmd']}")
                     self.fb.cmd("oem", step["cmd"], timeout=60)
                 except HardwareError:
                     if not step.get("optional"):
