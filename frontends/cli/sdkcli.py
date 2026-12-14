@@ -132,10 +132,42 @@ def sdk_show(args) -> tuple[Any, str]:
                          if out["shares_workspace_with"] else ""),
                       f"  components : {', '.join(out['components'])}",
                       f"  dev repos  : {', '.join(i.dev_projects)}",
+                      "  working in : any directory under path is this SDK's — see `boardctrl sdk where <dir>`",
                       f"  boot       : " + ", ".join(f"{m}={s}" for m, s in out['boot'].items()),
                       *[f"  break      : {m}: {', '.join(b)}" for m, b in out["breakers"].items() if b],
                       "  artifacts  :", *[f"    {r:<11} {p}" for r, p in out["artifacts"].items()]])
     return out, text
+
+
+def sdk_where(args) -> tuple[Any, str]:
+    """Which SDK (and component) a directory is in, resolved on the build server the directory would be on: the answer
+    an agent needs so it does not mistake an SDK's U-Boot subdirectory for a tree outside the SDK."""
+    from core.sdk.catalog import where as locate
+
+    here = args.directory or "."
+    answer = locate(catalog(), os.path.abspath(here))
+    if not answer["in_sdk"]:
+        return answer, "\n".join([
+            f"{answer['directory']} is not inside any configured SDK ({', '.join(answer['known_sdks']) or 'none configured'}).",
+            "It may be an SDK's build output, a copy, or outside: `boardctrl sdk list` shows the SDK paths, and",
+            "`boardctrl sdk where <dir>` answers for a directory any one of them would hold."])
+    lines = [f"{answer['directory']} is in SDK {', '.join(s['sdk'] for s in answer['in_sdk'])}:"]
+    for s in answer["in_sdk"]:
+        at = s["relative"] or "."
+        line = f"  {s['sdk']} ({s['family']}, SoC {s['soc']}, workspace {s['workspace']})  root {s['root']}  here {at}"
+        lines.append(line)
+        if s["component"]:
+            lines.append(f"    component {s['component']}: built by `boardctrl sdk build {s['sdk']} {s['component']}`")
+        if s["project"]:
+            lines.append(f"    dev repo {s['project']}: `boardctrl sdk acquire {s['sdk']}` branches it for a task")
+        if s["in_repo_manifest"]:
+            man = s["in_repo_manifest"]
+            lines.append(f"    repo project {man['project']} (per {man['manifest']}): its checkout is this SDK's own tree")
+        if s["shares_with"]:
+            lines.append(f"    shares its workspace with {', '.join(s['shares_with'])}: one lease covers all")
+    lines += ["", "Editing a file under an SDK's path is editing that SDK; build with `boardctrl sdk build <sdk> <component>`",
+              "(a lease is only needed to stop others building in the tree meanwhile, not to make the edit count)."]
+    return answer, "\n".join(lines)
 
 
 def sdk_status(args) -> tuple[Any, str]:
@@ -391,6 +423,9 @@ def add_parser(sub) -> None:
     p.add_argument("component", nargs="?")
     p.add_argument("--boot", choices=["load", "download"])
     p.add_argument("--variant")
+    wh = s.add_parser("where", help="which SDK (and component) a directory is in: the tree's own path, home aliases "
+                                    "and repo manifest resolved, for a working tree on a build server or here")
+    wh.add_argument("directory", nargs="?", help="a directory (default: the current one)")
 
 
 def run(args, book):
@@ -399,6 +434,8 @@ def run(args, book):
         return sdk_list(args)
     if c == "show":
         return sdk_show(args)
+    if c == "where":
+        return sdk_where(args)
     if c == "status":
         return sdk_status(args)
     if c == "acquire":

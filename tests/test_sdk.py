@@ -167,3 +167,44 @@ def test_a_send_step_needs_one_non_empty_line_with_valid_regexes():
             with pytest.raises(InvalidRequest) as e:
                 load(bad)
             assert hint in e.value.message
+
+
+def test_where_answers_a_directory_under_an_sdk(cat):
+    from core.sdk.catalog import where
+
+    root = where(cat, "/home/dev/work/bsp-a")
+    assert root["is_sdk"] and root["in_sdk"][0]["sdk"] == "bsp-a"
+    assert root["in_sdk"][0]["relative"] == "" and root["in_sdk"][0]["component"] is None
+    # A component's own subdirectory is still the SDK's, named as the component it builds.
+    inside = where(cat, "/home/dev/work/bsp-a/uboot-2022.10/drivers/usb")
+    assert inside["is_sdk"] and inside["in_sdk"][0]["sdk"] == "bsp-a"
+    assert inside["in_sdk"][0]["component"] == "uboot"
+    assert inside["in_sdk"][0]["relative"] == "uboot-2022.10/drivers/usb"
+    # A dev repo is named by project; a component is named when the recipe links them (a `build.pre` working there).
+    kernel = where(cat, "/home/dev/work/bsp-a/linux/init")
+    assert kernel["in_sdk"][0]["project"] == "linux"
+    # The same tree under the build server's home alias is the same tree.
+    alias = where(cat, "/data/home/dev/work/bsp-a/kernel")
+    assert alias["is_sdk"] and alias["in_sdk"][0]["sdk"] == "bsp-a"
+    # Nothing configured holds it: the answer says so, and lists what there is.
+    outside = where(cat, "/tmp/elsewhere")
+    assert not outside["is_sdk"] and "bsp-a" in outside["known_sdks"]
+    assert outside["in_sdk"] == []
+
+
+def test_where_names_the_repo_project_a_directory_is(tmp_path, cat):
+    from core.sdk.catalog import where
+
+    # A repo-managed SDK: the project list says which project a subdirectory is checked out as.
+    import shutil
+    root = tmp_path / "sdk"
+    shutil.copytree(ROOT, root)
+    tree = tmp_path / "repo-tree"
+    (tree / "uboot-2022.10" / "drivers").mkdir(parents=True)
+    (tree / ".repo").mkdir()
+    (tree / ".repo" / "project.list").write_text("tools\nuboot-2022.10\nlinux-6.18\n")
+    (root / "instances" / "bsp-a.yaml").write_text(
+        (root / "instances" / "bsp-a.yaml").read_text().replace("/home/dev/work/bsp-a", str(tree)))
+    answer = where(SdkCatalog(root), str(tree / "uboot-2022.10" / "drivers"))
+    assert answer["is_sdk"] and answer["in_sdk"][0]["in_repo_manifest"]["project"] == "uboot-2022.10"
+

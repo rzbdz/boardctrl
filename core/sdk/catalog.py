@@ -373,6 +373,115 @@ def sharing(cat: "SdkCatalog", ws_id: str) -> list[str]:
     return sorted(i for i, inst in cat.instances.items() if inst.workspace.id == ws_id)
 
 
+def path_spellings(path: str, server_raw: dict[str, Any] | None = None) -> list[str]:
+    """The path under the spellings it can be given as: as written, and under each of the server's `home_aliases`
+    (`/home/u` and `/data2/u` are the same tree). Real paths are joined in by the caller, which can look at the disk."""
+    out = [path.rstrip("/")]
+    homes = (server_raw or {}).get("home_aliases") or []
+    for a in homes:
+        for b in homes:
+            if a != b and path.startswith(a.rstrip("/") + "/"):
+                out.append(b.rstrip("/") + path[len(a.rstrip("/")):])
+    return sorted(set(out))
+
+
+def where(cat: "SdkCatalog", directory: str) -> dict[str, Any]:
+    """Which SDK — and which component of it — a directory on a build server is in, resolving the build server's
+    home aliases and symlinks so an agent that cannot tell `/home/u` from `/data2/u` is not left guessing.
+
+    Answers for the directory as this machine sees it (`local`), and for a path on any build server that would sit
+    there, so `boardctrl sdk where /data2/u/k2/uboot-2022.10` is answered by the catalog even when typed elsewhere."""
+    import os
+
+    here = Path(directory).expanduser()
+    full = os.path.realpath(here)
+    named = here.name or Path(full).name
+    hits: list[tuple[Any, str, dict[str, str | None], str]] = []
+    for _, inst in sorted(cat.instances.items()):
+        for root in (inst.path, *path_spellings(inst.path, inst.server.raw)):
+            r = root.rstrip("/")
+            if full == r or full.startswith(r + "/"):
+                rel = full[len(r):].lstrip("/")
+                hits.append((inst, r, _where_in(inst, rel, named), rel))
+                break
+    # Also recognise the same path under a server's alias when this machine's disk cannot: `where("~")` on a laptop
+    # has nothing under it, so a directory given as an alias of an SDK path is tried against the SDK's own spelling.
+    if not hits:
+        for _, inst in sorted(cat.instances.items()):
+            for root in path_spellings(inst.path, inst.server.raw):
+                r = root.rstrip("/")
+                if full == r or full.startswith(r + "/"):
+                    rel = full[len(r):].lstrip("/")
+                    hits.append((inst, r, _where_in(inst, rel, named), rel))
+                    break
+    # Deepest workspace wins, as a sub-checkout inside a shared tree should name itself.
+    hits.sort(key=lambda h: -len(h[1]))
+    found = [{"sdk": inst.id, "workspace": inst.workspace.id, "soc": inst.soc, "family": inst.family.id,
+              "root": root, "relative": rel, **where_in, "shares_with": [x for x in sharing(cat, inst.workspace.id) if x != inst.id],
+              "in_repo_manifest": _repo_manifest(Path(root), rel)} for inst, root, where_in, rel in hits]
+    return {"directory": full, "is_sdk": bool(found), "in_sdk": found,
+            "known_sdks": cat.instances.names() if not found else []}
+
+
+# A build tree's manifest (a `.repo/project.list`, an Android `manifest.xml`) that a subdirectory can be named in.
+_MANIFEST = (".repo/project.list", ".repo/manifest.xml", "manifest.xml")
+
+
+def _repo_manifest(root: Path, rel: str) -> dict[str, Any] | None:
+    """The manifest entry (a repo project or a tree's own manifest) a relative path belongs to, if the root has a
+    repo checkout: what an agent editing U-Boot under an SDK needs to see it is in the SDK's own tree, not beside it."""
+    if not rel:
+        return None
+    for name in _MANIFEST:
+        p = root / name
+        if not p.is_file():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        # A repo project list is one relative path per line; the longest one that prefixes `rel` is the project.
+        if name.endswith("project.list"):
+            best = None
+            for proj in (line.strip() for line in text.splitlines()):
+                if proj and (rel == proj or rel.startswith(proj.rstrip("/") + "/")):
+                    if best is None or len(proj) > len(best):
+                        best = proj
+            if best:
+                return {"manifest": str(p), "project": best}
+            continue
+        # manifest.xml: `<project name="…" path="…"/>`; `name` may shorten a path by dropping a train.
+        for m in re.finditer(r'<project\b([^>]*)/?>', text):
+            attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
+            proj = attrs.get("path") or attrs.get("name")
+            if proj and (rel == proj or rel.startswith(proj.rstrip("/") + "/")):
+                return {"manifest": str(p), "project": proj, "name": attrs.get("name")}
+    return None
+
+
+def _where_in(inst: "Instance", rel: str, named: str) -> dict[str, str | None]:
+    """How a directory under an SDK's root belongs to it: the dev project (a tree a task branches in) it is in, and the
+    component (build target) that builds it. `uboot-2022.10/…` under an SDK whose uboot target lives there is the
+    `uboot` component; `linux-6.18/…` is the kernel's, by the component whose build step `cd`s there."""
+    head = rel.split("/", 1)[0] if rel else (named or "")
+    project = next((p for p in inst.dev_projects
+                    if rel == p or rel.startswith(p.rstrip("/") + "/") or head == p), None)
+    # A target's name, or a directory named like it (`uboot`, `linux`, `uboot-2022.10`: a target as a prefix).
+    targets = sorted(inst.targets())
+    component = next((t for t in targets if head == t or head.startswith(t + "-")), None)
+    if project and not component:
+        # The component whose build step works in that project (`build.pre` or a target that `cd`s there): the L in
+        # `linux-6.18` is the kernel's when the kernel's build reads from `linux-6.18/…`.
+        for comp, pre in (inst.raw.get("build", {}).get("pre") or {}).items():
+            if project.rstrip("/") + "/" in str(pre):
+                component = comp
+                break
+        if not component:
+            stems = {project.split("-", 1)[0], project.split(".", 1)[0]}
+            component = next((t for t in targets if t in stems), None)
+    return {"project": project, "component": component}
+
+
 def signature(roots: "list[Path]") -> tuple:
     """What the catalog files under `roots` look like on disk (name, size, mtime): a catalog read when this was
     different is out of date. Cheap enough to check before every use."""
