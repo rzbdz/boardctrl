@@ -255,3 +255,24 @@ def test_a_daemon_record_from_an_earlier_boot_is_not_alive(tmp_path):
     now = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     (run / "s3.json").write_text(json.dumps({**live, "boot_id": now}))
     assert manager.running("s3")
+
+
+
+def test_an_unplugged_slot_fails_a_boot_rather_than_waits_out():
+    """A board whose adapter went offline (physical cable pulled) is refused before a boot job starts, naming the
+    cable and rebuild, not left to time out."""
+    from core.errors import HardwareError
+    from core.dut.manager import DutManager
+
+    class B:
+        console_alias = "s1"
+        spec = types.SimpleNamespace(id="b1", console={"alias": "s1"})
+
+    mod = object.__new__(DutManager)
+    mod._slot_online = lambda b: False
+    with pytest.raises(HardwareError) as e:
+        mod._require_slot("b1", B())
+    assert "slot's console adapter is not on this host" in e.value.message
+    assert "rebuild" in e.value.hint and e.value.details["slot_online"] is False
+    mod._slot_online = lambda b: True
+    assert mod._require_slot("b1", B()) is None

@@ -581,6 +581,17 @@ class DutManager:
         slot = self.slots.by_alias(b.console_alias)
         return self.slots.view(slot)["online"] if slot else None
 
+    def _require_slot(self, dut: str, b: Board) -> None:
+        """Refuse before a reset/boot is started when the board's slot adapter is unplugged (physical cable pulled):
+        the reset would wait out its timeout instead of failing at once with what to check."""
+        online = self._slot_online(b)
+        if online is False:
+            raise HardwareError(
+                f"{dut}: its slot's console adapter is not on this host ({b.console_alias or 'no console alias'}): "
+                "the board may be unplugged or the USB-UART adapter moved",
+                hint="check the cables; after re-cabling run `boardctrl dut rebuild` (or `boardctrl probe`) on this host",
+                details={"dut": dut, "slot_online": False, "console": b.console_alias})
+
     def _media_state(self, b: Board) -> dict[str, Any]:
         if (b.control.cfg.get("fdl") or {}).get("strategy", "strapped") != "strapped":
             return {"method": "reset", "available": True}
@@ -623,6 +634,7 @@ class DutManager:
         media = media if media and media.available() else None
 
         if not media:              # a media boot may find the board waiting and reset nothing
+            self._require_slot(dut, b)
             with for_board(dut):
                 b.control.preflight()  # a line that cannot be driven fails now, not as a job's EBUSY
 
@@ -680,8 +692,10 @@ class DutManager:
             return {"dut": dut, "sdk": sdk, "method": method, "variant": variant, "break": brk,
                     "steps": [self._step_readable(inst, s) for s in plan["steps"]], "dry_run": True,
                     "note": "nothing ran: the board was not reset, and no artifact was fetched"}
-        if any(st.get("do") == "enter-fdl" or (st.get("do") == "reset" and not st.get("when"))
-               for st in plan["steps"]):
+        resets = any(st.get("do") == "enter-fdl" or (st.get("do") == "reset" and not st.get("when"))
+                     for st in plan["steps"])
+        if resets:
+            self._require_slot(dut, b)
             with for_board(dut):
                 b.control.preflight()  # before the artifacts are pulled: a line that cannot be driven fails now
         runner = b.runner(self)
@@ -930,6 +944,7 @@ class DutManager:
             return {"sha256": sha, "path": str(p), "name": p.name, "size": p.stat().st_size}
 
         if reset:
+            self._require_slot(dut, b)
             with for_board(dut):
                 b.control.preflight()  # before any file is fetched
         runner = b.runner(self)
@@ -1082,6 +1097,7 @@ class DutManager:
         if plan:
             pass                    # a plan touches no board: no reset, no download port
         elif hook_based and reset:
+            self._require_slot(dut, b)
             with for_board(dut):
                 b.control.preflight()  # the reset this flash starts with can happen: known before the download
         elif hook_based:
