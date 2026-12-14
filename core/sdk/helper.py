@@ -386,13 +386,37 @@ def op_artifacts(req):
     return {"artifacts": out, "job": job, "now": int(time.time())}
 
 
+def _layout_dir(path, comp, given):
+    """Where a component's checkout is in the tree: the catalog's dir when it is there, otherwise a directory at the
+    root named like the component (`uboot-2022.10` for `uboot`, `linux-6.18` for `kernel`) as the build server has
+    it; a build.pre directory that does not exist is tried the same way (`linux-6.18/rootfs` -> `linux-6.18`)."""
+    if os.path.isdir(os.path.join(path, given)):
+        return given
+    try:
+        names = sorted(os.listdir(path))
+    except OSError:
+        return given
+    stems = [comp] + (["linux"] if comp.startswith("kernel") else [])
+    for stem in stems:
+        like = [n for n in names
+                if os.path.isdir(os.path.join(path, n)) and (n == stem or n.startswith(stem + "-") or n.startswith(stem + "."))]
+        if like:
+            return like[0]
+    # A subdirectory the catalog names inside a checkout (`linux-6.18/rootfs-cpio`): its top directory when present.
+    head = given.split("/", 1)[0]
+    if head and head != "." and os.path.isdir(os.path.join(path, head)):
+        return head
+    return given
+
+
 def op_layout(req):
     """Which component directories exist in the SDK tree on this server and the branch each git checkout is on:
-    `components` maps component -> dir from the catalog; a missing dir, or a dir that is not a git checkout, is said
-    as it is rather than guessed."""
+    `components` maps component -> dir from the catalog, corrected to a directory the tree actually has when the
+    catalog's guess is named differently there; a missing dir, or a dir that is not a git checkout, is said as it is
+    rather than guessed."""
     components = {}
     for comp, info in sorted((req.get("components") or {}).items()):
-        d = info.get("dir") or "."
+        d = _layout_dir(req["path"], comp, info.get("dir") or ".")
         full = os.path.join(req["path"], d)
         entry = {"dir": d, "exists": os.path.isdir(full), "repo": info.get("repo")}
         if entry["exists"]:

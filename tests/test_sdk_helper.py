@@ -101,3 +101,29 @@ def test_exec_past_its_timeout_stops_what_the_command_started(tmp_path):
         time.sleep(0.1)
     else:
         raise AssertionError("the command's child outlived the timeout")
+
+
+def test_layout_finds_a_component_directory_named_differently_in_the_tree(tmp_path):
+    """`sdk show` maps a component to the directory the tree really has: `uboot` to `uboot-2022.10` (not `uboot`),
+    even when the catalog only knows a dev repo `linux-6.18`."""
+    root = tmp_path / "sdk"
+    root.mkdir()
+    for name in ("uboot-2022.10", "linux-6.18"):
+        proj = root / name
+        proj.mkdir()
+        git(proj, "init", "-q")
+        git(proj, "config", "user.email", "t@t")
+        git(proj, "config", "user.name", "t")
+        (proj / "README").write_text(name + "\n")
+        git(proj, "add", ".")
+        git(proj, "commit", "-qm", "base")
+    r = call({"op": "layout", "path": str(root), "components": {
+        "uboot": {"dir": "uboot", "repo": None},
+        "kernel": {"dir": "linux-6.18/rootfs", "repo": "linux-6.18"},
+        "dtb": {"dir": "dtb", "repo": None},
+    }})
+    assert r["ok"], r
+    comps = r["result"]["components"]
+    assert comps["uboot"]["dir"] == "uboot-2022.10" and comps["uboot"]["exists"] and comps["uboot"]["branch"]
+    assert comps["kernel"]["dir"] == "linux-6.18" and comps["kernel"]["exists"]
+    assert comps["dtb"]["exists"] is False
