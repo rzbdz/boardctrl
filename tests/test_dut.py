@@ -1085,6 +1085,10 @@ esac
     lines = r.stdout.strip().splitlines()
     result = json.loads(lines[-1])
     assert [f["partition"] for f in result["flashed"]] == ["gpt", "bootfs", "rootfs"]
+    # The hooks' progress lines carry the exact fastboot command and the tool's output, beside the summary.
+    assert any(l.startswith("$ ") and f"stage {pkg}/FSBL.bin" in l for l in lines)
+    assert any(l.startswith("$ ") and "flash gpt" in l for l in lines)
+    assert any(l.strip() == "OKAY" for l in lines)
     calls = [l for l in log.read_text().splitlines() if not l.startswith("devices")]
     assert calls[:4] == [f"-s usb:2-1.1 stage {pkg}/FSBL.bin", "-s usb:2-1.1 continue",
                          f"-s usb:2-1.1 stage {pkg}/u-boot.itb", "-s usb:2-1.1 continue"]

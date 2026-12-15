@@ -420,7 +420,9 @@ class BootRunner:
                 path, name = self._file(step, arts, images, label)
                 ts = time.monotonic()
                 log(f"{label}: fastboot {self._fb_args()} stage {path}")
-                self.fb.cmd("stage", path, timeout=float(step.get("timeout", 300)))
+                out = self.fb.cmd("stage", path, timeout=float(step.get("timeout", 300)))
+                for line in str(out or "").splitlines()[-5:]:
+                    log(f"{label}:   {line}")
                 log(f"{label}: staged {name} in {time.monotonic() - ts:.1f}s")
             elif kind == "continue":
                 mark = self.console.mark()
@@ -435,7 +437,9 @@ class BootRunner:
                 # and the step is then a preference the board does not have, not a failed boot.
                 try:
                     log(f"{label}: fastboot {self._fb_args()} oem {step['cmd']}")
-                    self.fb.cmd("oem", step["cmd"], timeout=60)
+                    out = self.fb.cmd("oem", step["cmd"], timeout=60)
+                    for line in str(out or "").splitlines()[-5:]:
+                        log(f"{label}:   {line}")
                 except HardwareError:
                     if not step.get("optional"):
                         raise
@@ -462,7 +466,10 @@ class BootRunner:
                 log(f"{label}: /{step['serial']}/ seen")
             elif kind == "flash":
                 path, name = self._file(step, arts, images, label)
-                self.fb.cmd("flash", step["partition"], path, timeout=float(step.get("timeout", 900)))
+                log(f"{label}: fastboot {self._fb_args()} flash {step['partition']} {path}")
+                out = self.fb.cmd("flash", step["partition"], path, timeout=float(step.get("timeout", 900)))
+                for line in str(out or "").splitlines()[-5:]:
+                    log(f"{label}:   {line}")
                 log(f"{label}: flashed {step['partition']} <- {name}")
             elif kind == "settle":
                 log(f"{label}: {step['seconds']}s ({step.get('why', 'hardware timing')})")
@@ -621,10 +628,14 @@ class BootRunner:
                 raise _BackInDownload(fresh)
             ts = time.monotonic()
             log(f"{label}: fastboot {self._fb_args()} stage {f['path']}")
-            self.fb.cmd("stage", f["path"], timeout=stage_timeout)
+            out = self.fb.cmd("stage", f["path"], timeout=stage_timeout)
+            for line in str(out or "").splitlines()[-5:]:
+                log(f"{label}:   {line}")
             log(f"{label}: fastboot {self._fb_args()} continue")
             try:
-                self.fb.cmd("continue", timeout=30)
+                out = self.fb.cmd("continue", timeout=30)
+                for line in str(out or "").splitlines()[-5:]:
+                    log(f"{label}:   {line}")
             except HardwareError:
                 pass  # the responder detaches on purpose; the next wait is the real check
             log(f"{label}: staged and continued in {time.monotonic() - ts:.1f}s")

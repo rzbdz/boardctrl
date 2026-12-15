@@ -180,6 +180,7 @@ class Job:
             "elapsed_s": round((self.finished or time.time()) - self.created, 1),
             "progress": self.progress, "lines": self.lines[since:], "next": len(self.lines),
             "result": self.result, "error": self.error, "meta": self.meta,
+            **({"flasher": self.meta["flasher"]} if self.meta.get("flasher") else {}),
         }
 
 
