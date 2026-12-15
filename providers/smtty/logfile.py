@@ -185,6 +185,12 @@ class Log:
             n = self.starts[i] if i < len(self.names) else self.total
         return min(n, self.total - 1), True
 
+    def origin(self) -> str | None:
+        """The position of the oldest kept line (the anchor of this log's numbering), or None for an empty log."""
+        if not self.names:
+            return None
+        return self.position(0, 0)
+
     def number(self, i: int, off: int) -> int:
         """The number of the line holding `off` in day file `i`; the end of the file is the next day's first line."""
         if off >= self.sizes[i]:
@@ -417,7 +423,13 @@ def window(log: Log, at: str, before: int, after: int) -> dict[str, Any]:
     last = rows[-1][0] if rows else first - 1
     return {"lines": [r[2] for r in rows], "positions": [r[1] for r in rows], "numbers": [r[0] for r in rows],
             "at": at_pos, "snapped": snapped, "more_before": first > 0, "more_after": last < log.total - 1,
-            "total": log.total}
+            "total": log.total, "origin": log.origin()}
+
+
+def meta(log: Log) -> dict[str, Any]:
+    """The log's shape alone, from its index: its total, where the numbering starts and its origin anchor (no line read)."""
+    return {"lines": [], "positions": [], "numbers": [], "matched": log.total, "truncated": False,
+            "total": log.total, "base": 0, "origin": log.origin()}
 
 
 class Marks:
@@ -505,7 +517,7 @@ def search(log: Log, since: str | None, until: str | None, grep: str | None, reg
                 n += buf.count(b"\n") + (0 if buf.endswith(b"\n") else 1)
         rows = list(keep)
     out: dict[str, Any] = {"lines": [r[2] for r in rows], "positions": [r[1] for r in rows],
-                           "numbers": [r[0] for r in rows], "matched": matched, "total": log.total}
+                           "numbers": [r[0] for r in rows], "matched": matched, "total": log.total, "origin": log.origin()}
     if hits:
         out.update(hits=found, hits_truncated=matched > len(found), truncated=matched > len(found))
     else:

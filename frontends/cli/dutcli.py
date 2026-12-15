@@ -51,6 +51,8 @@ def _logs(h: HostHandle, dut: str, args) -> tuple[Any, str]:
         req.update(marks=marks, max_marks=args.max_marks)
     if args.from_line:
         req["from_line"] = args.from_line
+    if getattr(args, "meta", False):
+        req["meta"] = True
     r = _ok(h, h.call("dut_logs", req, timeout=120))
     positions = r.get("positions") or [None] * len(r["lines"])
     shown = [f"{p}\t{l}" if args.positions and p else l for p, l in zip(positions, r["lines"])]
@@ -878,6 +880,7 @@ def add_parsers(sub) -> None:
     lg.add_argument("--marks", metavar="JSON", help='lines to mark: [{"id": ..., "pattern": ..., "flags": "" or "i"}]')
     lg.add_argument("--max-marks", type=int, default=100000, metavar="N", help="at most this many marked lines")
     lg.add_argument("--from-line", type=int, default=0, metavar="N", help="search only from this line number on")
+    lg.add_argument("--meta", action="store_true", help="the log's shape alone (total, origin), reading no lines")
     bm = ds.add_parser("boot-marks", help="console lines that start a boot stage on the DUT, from its SoC")
     bm.add_argument("dut")
     pr = ds.add_parser("present", help="whether the DUT's download/fastboot port is on the USB bus")

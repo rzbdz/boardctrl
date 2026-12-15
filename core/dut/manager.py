@@ -1276,7 +1276,7 @@ class DutManager:
     def logs(self, dut: str, since: str | None = None, until: str | None = None, grep: str | None = None,
              regex: bool = False, limit: int = 20000, first: bool = False, at: str | None = None,
              before: int = 0, after: int = 0, hits: bool = False, max_hits: int = 200000, marks: Any = None,
-             max_marks: int = 100000, from_line: int = 0) -> dict[str, Any]:
+             max_marks: int = 100000, from_line: int = 0, meta: bool = False) -> dict[str, Any]:
         """The console's log over a time range, searched, or a window of it around a line (see SerialConsole.range)."""
         if regex and grep:
             try:
@@ -1307,7 +1307,9 @@ class DutManager:
                 except re.error as e:
                     raise InvalidRequest(f"mark {m['id']!r}: not a valid regex: {e}") from None
         extra: dict[str, Any] = {}
-        if at is not None:
+        if meta:
+            extra = {"meta": True}
+        elif at is not None:
             extra = {"at": at, "before": min(int(before), 5000), "after": min(int(after), 5000)}
         elif hits or marks or from_line:
             extra = {"hits": bool(hits), "max_hits": max(1, min(int(max_hits), 1000000)), "marks": marks or None,

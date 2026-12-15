@@ -73,7 +73,7 @@ class SerialConsole(ConsoleProvider):
     def range(self, since: str | None, until: str | None, grep: str | None = None, regex: bool = False,
               limit: int = 20000, first: bool = False, at: str | None = None, before: int = 0, after: int = 0,
               hits: bool = False, max_hits: int = 200000, marks: list[dict[str, Any]] | None = None,
-              max_marks: int = 100000, from_line: int = 0) -> dict[str, Any]:
+              max_marks: int = 100000, from_line: int = 0, meta: bool = False) -> dict[str, Any]:
         """The log across its day files, searched or as a window; every line comes with its number (0-based across
         the kept days, `numbers`) and its position (`<day>:<byte offset>`, `positions`), and `total` counts the log.
 
@@ -93,6 +93,8 @@ class SerialConsole(ConsoleProvider):
         line names the next line there is, and says `snapped`. `more_before`/`more_after` say whether the log goes on
         beyond the window; `at` is the position of the line it names (None for start and end)."""
         log = logfile.Log(self.log_dir)
+        if meta:
+            return logfile.meta(log)
         if at is not None:
             return logfile.window(log, at, before, after)
         try:

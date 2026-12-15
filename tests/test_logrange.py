@@ -426,3 +426,14 @@ def test_the_cli_asks_for_a_window_and_shows_positions(monkeypatch, capsys):
     called.clear()
     assert main(["--stateless", "dut", "logs", "k1-a", "--grep", "x"]) == 0    # a plain search asks only for that
     assert set(called[-1][1]) == {"dut", "since", "until", "grep", "regex", "limit", "first"}
+
+
+def test_the_log_names_its_origin_and_answers_meta_without_reading_lines(tmp_path):
+    c = console(tmp_path)
+    r = c.range(None, None, at="line:0", after=0)
+    assert r["origin"] == "2026-11-09:0"
+    m = c.range(None, None, meta=True)
+    assert m["lines"] == [] and m["total"] == 6 and m["origin"] == "2026-11-09:0"
+    # The origin moves only when the oldest day is purged.
+    (tmp_path / "logs" / "s1" / "2026-11-09.log").unlink()
+    assert c.range(None, None, at="line:0", after=0)["origin"] == "2026-11-10:0"
