@@ -137,6 +137,8 @@ class Fleet:
         self.leases_now = leases_now
         self.errors: dict[str, str] = {}
         self._hosts: list[HostHandle] | None = None
+        self._dut_rows_cache: list[tuple[HostHandle, list[str]]] | None = None
+        self._dut_hosts: dict[str, HostHandle] = {}
         self.mode = "remote"
 
     def candidates(self) -> list[Remote]:
@@ -195,6 +197,15 @@ class Fleet:
             res = list(pool.map(lambda h: _safe_call(h, tool, args, timeout), hs))
         return list(zip(hs, res))
 
+    def _dut_rows(self) -> list[tuple[HostHandle, list[str]]]:
+        if self._dut_rows_cache is None:
+            rows: list[tuple[HostHandle, list[str]]] = []
+            for h, r in self.fan("dut_list"):
+                if r.get("ok"):
+                    rows.append((h, [d["id"] for d in r["result"]]))
+            self._dut_rows_cache = rows
+        return self._dut_rows_cache
+
     def find_dut(self, dut: str) -> HostHandle:
         """The host of a DUT, by its name or its slot (`<host>/s3`; a bare `s3` when there is one host)."""
         host, _, slot = dut.rpartition("/")
@@ -206,22 +217,46 @@ class Fleet:
                               hint=f"hosts: {', '.join(h.id for h in self.hosts()) or '(none)'}")
         if re.fullmatch(r"s\d+", dut):
             hs = self.require()
-            owners = [h for h, r in self.fan("dut_list") if r.get("ok") and any(d["id"] == dut for d in r["result"])]
+            owners = [h for h in self.require() if dut in (((h.status.get("modules") or {}).get("dut") or {}).get("duts") or [])]
             if owners:
                 return owners[0]
             if len(hs) == 1:
                 return hs[0]
             raise RemoteError(f"slot {dut} is ambiguous with several hosts", code="invalid_request",
                               hint=f"name the host: {', '.join(f'{h.id}/{dut}' for h in hs)}")
+        # A DUT's host does not change while this CLI runs (a rpc worker answers many commands); remember where each
+        # DUT was found, and ask the hosts again only when one is not known there. Each host's /api/v1/status already
+        # names its DUTs, so most lookups need no `dut_list` tool call; a DUT only in the detailed list is found there
+        # and remembered too. A log window therefore does not pay for the fleet listing on every request. When a host
+        # listing too has no such DUT, the known list says what there is, as before.
+        known_host: HostHandle | None = self._dut_hosts.get(dut)
+        if known_host is not None:
+            for h in self.require():
+                if h is known_host:
+                    return h
         known: list[str] = []
-        for h, r in self.fan("dut_list"):
-            if not r.get("ok"):
+        status_known = False
+        for h in self.require():
+            duts = ((h.status.get("modules") or {}).get("dut") or {}).get("duts")
+            if not isinstance(duts, list):
                 continue
-            ids = [d["id"] for d in r["result"]]
-            known += [f"{i}@{h.id}" for i in ids]
-            if dut in ids:
+            status_known = True
+            known += [f"{i}@{h.id}" for i in duts]
+            if dut in duts:
+                for item in duts:
+                    self._dut_hosts[item] = h
                 return h
+        if not status_known:
+            rows = self._dut_rows()
+            for h, ids in rows:
+                known += [f"{i}@{h.id}" for i in ids]
+                if dut in ids:
+                    for item in ids:
+                        self._dut_hosts[item] = h
+                    return h
         import difflib
+        if status_known:
+            known = list(dict.fromkeys(known))
 
         names = [k.split("@")[0] for k in known]
         close = difflib.get_close_matches(dut, names, n=3, cutoff=0.4)
