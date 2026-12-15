@@ -165,7 +165,8 @@ def build_commands(mod: "DutModule") -> list[Command]:
              Param("max_hits", "integer", "at most this many hits (at most 1000000)", required=False, default=200000),
              Param("marks", help='search: lines to mark, JSON [{"id", "pattern", "flags": "" or "i"}]', required=False),
              Param("max_marks", "integer", "at most this many marked lines", required=False, default=100000),
-             Param("from_line", "integer", "search: only from this line number on", required=False, default=0)],
+             Param("from_line", "integer", "search: only from this line number on", required=False, default=0),
+             Param("meta", "boolean", "the log's shape alone (total, origin), reading no lines", required=False, default=False)],
             render=_render_logs, mutating=False,
             description="Every line comes with its number (`numbers`: 0-based across the kept day files, for a reader "
                         "that just counted the log, `total`) and its position (`positions`: `<day>:<byte offset>`, "

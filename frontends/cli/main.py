@@ -186,6 +186,10 @@ def cli() -> int:
     """The `boardctrl` command: `boardctrl ... | head` ends quietly. (Not in main(), which tests and tools call in-process.)"""
     import signal
 
+    if len(sys.argv) >= 2 and sys.argv[1] == "rpc":
+        from frontends.cli.rpc import serve
+
+        return serve()
     if hasattr(signal, "SIGPIPE"):
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     return main()
