@@ -384,6 +384,8 @@ def test_hosts_serve_a_window_of_the_log_and_refuse_what_is_not_a_position(tmp_p
     with _host(tmp_path, monkeypatch) as c:
         _add(c, monkeypatch)
         call = lambda **kw: c.post("/api/v1/tools/dut_logs", json={"dut": "k1-a", **kw}).json()  # noqa: E731
+        meta = call(meta=True)["result"]
+        assert meta["lines"] == [] and meta["total"] == 6 and meta["origin"] == "2026-11-09:0"
         r = call(at="end", before=2)["result"]
         assert r["numbers"] == [4, 5] and r["more_after"] is False and r["total"] == 6 and r["dut"] == "k1-a"
         assert call(at="2026-11-10:0", after=1)["result"]["positions"] == ["2026-11-10:0", "2026-11-10:42"]

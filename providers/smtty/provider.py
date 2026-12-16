@@ -51,9 +51,10 @@ class SerialMuxConsole(ConsoleProvider):
     def range(self, since: str | None, until: str | None, grep: str | None = None, regex: bool = False,
               limit: int = 20000, first: bool = False, at: str | None = None, before: int = 0, after: int = 0,
               hits: bool = False, max_hits: int = 200000, marks: list[dict[str, Any]] | None = None,
-              max_marks: int = 100000, from_line: int = 0) -> dict[str, Any]:
+              max_marks: int = 100000, from_line: int = 0, meta: bool = False) -> dict[str, Any]:
         return self.console.range(since, until, grep, regex, limit, first, at=at, before=before, after=after,
-                                  hits=hits, max_hits=max_hits, marks=marks, max_marks=max_marks, from_line=from_line)
+                                  hits=hits, max_hits=max_hits, marks=marks, max_marks=max_marks, from_line=from_line,
+                                  meta=meta)
 
     def send(self, text: str, pattern: str | None = None, fail: str | None = None, timeout: float = 60,
              mark: Any = None, stall: float | None = None, nudge: float | None = None) -> dict[str, Any]:
