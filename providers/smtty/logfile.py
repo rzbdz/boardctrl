@@ -21,6 +21,8 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
+from core.jobs import current_token
+
 CHECK = 1024                 # index every 1024th line
 CHUNK = 8 << 20              # sequential reads: indexing and search
 BLOCK = 64 << 10             # backward reads: the lines before a point
@@ -203,12 +205,15 @@ class Log:
         out: list[tuple[int, str, str]] = []
         if count <= 0 or n >= self.total:
             return out
+        token = current_token()
         i, off = self.locate(n)
         while len(out) < count and i < len(self.names):
             size = self.sizes[i]
             with open(self.idx[i].path, "rb") as f:
                 f.seek(off)
                 while len(out) < count and off < size:
+                    if (len(out) & 1023) == 0:
+                        token.check()
                     raw = f.readline()[: size - off]
                     if not raw:
                         break
@@ -223,10 +228,13 @@ class Log:
         got: list[tuple[int, str, str]] = []
         if count <= 0 or n <= 0 or not self.names:
             return got
+        token = current_token()
         i, end = self.locate(min(n, self.total))
         n = min(n, self.total)
         while len(got) < count and i >= 0:
             for off, raw in _before(self.idx[i].path, end, count - len(got)):
+                if (len(got) & 1023) == 0:
+                    token.check()
                 n -= 1
                 got.append((n, self.position(i, off), _text(raw)))
             i -= 1
@@ -238,11 +246,13 @@ class Log:
     def bounds(self, since: str | None, until: str | None) -> list[tuple[int, int, int]]:
         """The bytes of each day file stamped from `since` to `until`, as (day file, start, end). A line without a stamp
         goes with the one before it; stamps rise through a day's file, so each bound is found by bisection."""
+        token = current_token()
         lo, hi = (since or "")[:19], (until or "9999")[:19]
         day_lo, day_hi = lo[:10] or "0000", hi[:10]
         out = []
         started = not since                 # whether a line stamped `since` or later has been seen
         for i, day in enumerate(self.names):
+            token.check()
             if not (day_lo <= day <= day_hi):
                 continue
             size = self.sizes[i]
@@ -323,11 +333,15 @@ def _matches(buf: bytes, grep: str, regex: bool):
     One pass with no per-line work between matches: the needle is found in the whole chunk and its line worked out
     from the newlines before it. An ASCII needle is matched case-blind on the bytes; any other needle, and a regex,
     on the decoded text, mapped back to bytes through the chunk's line starts."""
+    token = current_token()
     if not regex and grep.isascii():
         hay, needle = buf.lower(), grep.lower().encode()
         i = hay.find(needle)
-        k, counted = 0, 0
+        k, counted, seen = 0, 0, 0
         while i >= 0:
+            seen += 1
+            if (seen & 1023) == 0:
+                token.check()
             s = buf.rfind(b"\n", 0, i) + 1
             e = buf.find(b"\n", i)
             e = len(buf) if e < 0 else e
@@ -343,8 +357,11 @@ def _matches(buf: bytes, grep: str, regex: bool):
         hay = text.replace("\r\n", "\n")      # `$` at the end of a CRLF line; the lines stay where they were
     else:
         hay, needle = text.casefold(), grep.casefold()
-    i, k, counted = 0, 0, 0
+    i, k, counted, seen = 0, 0, 0, 0
     while i <= len(hay):
+        seen += 1
+        if (seen & 255) == 0:
+            token.check()
         if regex:
             m = multi.search(hay, i)
             if m is None:
@@ -372,11 +389,13 @@ def _matches(buf: bytes, grep: str, regex: bool):
 
 def _chunks(path: Path, a: int, b: int):
     """Bytes a..b of `path` in large pieces that end at a line boundary, with their offsets."""
+    token = current_token()
     with open(path, "rb") as f:
         f.seek(a)
         pos = a
         carry = b""
         while pos < b:
+            token.check()
             more = f.read(min(CHUNK, b - pos - len(carry)))
             if not more:                    # the file is shorter than it was
                 if carry:
@@ -450,8 +469,12 @@ class Marks:
 
     def find(self, text: str):
         """The lines of `text` (whole lines, "\n" between them) a mark matches, as (line index, mark id, line)."""
-        i, k, counted = 0, 0, 0
+        i, k, counted, seen = 0, 0, 0, 0
+        token = current_token()
         while True:
+            seen += 1
+            if (seen & 127) == 0:
+                token.check()
             m = self.any.search(text, i)
             if m is None:
                 return
@@ -497,7 +520,9 @@ def search(log: Log, since: str | None, until: str | None, grep: str | None, reg
             rows = log.forward(n0, min(limit, matched)) if first else log.backward(n1, min(limit, matched))
     else:
         keep: deque | list = [] if first else deque(maxlen=limit)
+        token = current_token()
         for i, a, b in spans:
+            token.check()
             n = log.number(i, a)
             for off, buf in _chunks(log.idx[i].path, a, b):
                 if grep:

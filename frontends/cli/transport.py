@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from core import caller, naming, proc
+from core.jobs import current_token
 
 # never route boardctrl traffic through an HTTP proxy from the environment
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -57,6 +58,7 @@ class HttpTransport:
             return False
 
     def request(self, method: str, path: str, body: Any = None, timeout: float = 90) -> Any:
+        current_token().check()
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.url + path, data=data, method=method)
         req.add_header("Accept", "application/json")
@@ -176,6 +178,7 @@ class SshTransport:
         return _ssh_base(self.target) + [" ".join(_q(c) for c in cmd)]
 
     def request(self, method: str, path: str, body: Any = None, timeout: float = 90) -> Any:
+        current_token().check()
         data = json.dumps(body) if body is not None else ""
         if method == "GET":
             data = ""

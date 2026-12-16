@@ -14,6 +14,7 @@ import difflib
 import hashlib
 import importlib
 import inspect
+import asyncio
 import json
 import re
 import socket
@@ -484,7 +485,34 @@ def _core_routes(app: FastAPI, hub: Hub) -> None:
 
     @app.post("/api/v1/tools/{name}", tags=["core"], summary="Execute a tool / command by name with JSON args")
     async def call_tool(request: Request, name: str, args: dict[str, Any] = Body(default_factory=dict)):
-        result, text = await run_in_threadpool(_execute, hub, request, name, args)
+        # Long read tools (a log search or export over many day files) run in a thread bound to a cancel token: when
+        # the caller disconnects (a cancelled download, a closed page), the token is cancelled and the provider stops
+        # at its next chunk, freeing the read instead of finishing work nobody will read.
+        from core.jobs import CancelToken, bind_token
+        token = CancelToken(what=name)
+        loop = asyncio.get_running_loop()
+        presented = _presented(request)
+
+        def work():
+            def run():
+                bind_token(token)
+                return hub.registry.execute(name, args)
+            return presented.run(run)
+
+        future = loop.run_in_executor(None, work)
+
+        async def watch():
+            while not future.done():
+                if await request.is_disconnected():
+                    token.cancel("caller disconnected")
+                    break
+                await asyncio.sleep(0.1)
+
+        watcher = asyncio.create_task(watch())
+        try:
+            result, text = await future
+        finally:
+            watcher.cancel()
         return {"ok": True, "command": hub.registry.get(name).spec.name, "result": result, "text": text}
 
     @app.post("/api/v1/cli", tags=["core"], summary="Remote CLI: run one `boardctrl ...` command line")
