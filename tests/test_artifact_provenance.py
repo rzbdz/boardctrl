@@ -228,3 +228,76 @@ def test_a_boot_result_carries_each_artifacts_provenance(tmp_path):
     assert seen["jobs"] == f"{sdk.path.rstrip('/')}/.boardctrl/jobs"
     a = next(iter(res["artifacts"].values()))
     assert a["source"] == "host cache" and a["built"] and a["build"]["job"] == "20261120-100000-aaaa"
+
+
+def test_two_boots_pulling_the_same_artifact_share_one_copy(server, tmp_path):
+    """Concurrent boots of one artifact: one scp, the other waits and uses the same cached file (feedback #118)."""
+    import threading
+
+    t = time.time() - 60
+    _artifact(server, "edk2-opensbi.itb", b"firmware", t)
+    # A slow scp, so the second pull is still waiting when the first finishes; it records which DST path it wrote.
+    scp = tmp_path / "bin" / "scp"
+    scp.write_text('#!/bin/bash\nargs=()\nwhile [ $# -gt 0 ]; do case "$1" in -q) shift;; -o) shift 2;; *) args+=("$1"); shift;; esac; done\n'
+                   'echo "${args[0]#*:}" >> "$(dirname "$0")/scp.log"\nsleep 0.8\nexec cp "${args[0]#*:}" "${args[1]}"\n')
+    scp.chmod(0o755)
+    results: list[dict] = []
+    logs: list[list[str]] = [[], []]
+    errors: list[BaseException] = []
+
+    def pull(i: int):
+        try:
+            results.append(server.store.pull("builder@lab-1", {"edk2": str(server.sdk / "output" / "edk2-opensbi.itb")},
+                                             logs[i].append))
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=pull, args=(i,)) for i in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert errors == []
+    assert sorted(r["edk2"]["sha256"] for r in results) == [results[0]["edk2"]["sha256"]] * 2
+    assert len({r["edk2"]["path"] for r in results}) == 1
+    assert Path(results[0]["edk2"]["path"]).read_bytes() == b"firmware"
+    # One scp, whatever path it used, and no part left beside the cached file.
+    assert server.copies() == [str(server.sdk / "output" / "edk2-opensbi.itb")]
+    cache_dir = Path(results[0]["edk2"]["path"]).parent
+    assert [p.name for p in cache_dir.iterdir()] == ["edk2-opensbi.itb"]
+    assert any("waiting for another copy" in line for line in logs[0] + logs[1])
+
+
+def test_a_failed_copy_lets_the_next_boot_try_again(server, tmp_path):
+    """The copy that fails cleans up only its own temporary file; the waiting boot then copies the artifact itself."""
+    import threading
+
+    t = time.time() - 60
+    _artifact(server, "edk2-opensbi.itb", b"firmware", t)
+    marker = tmp_path / "count"
+    scp = tmp_path / "bin" / "scp"
+    scp.write_text('#!/bin/bash\nargs=()\nwhile [ $# -gt 0 ]; do case "$1" in -q) shift;; -o) shift 2;; *) args+=("$1"); shift;; esac; done\n'
+                   f'n=$(cat {marker} 2>/dev/null || echo 0); echo $((n+1)) > {marker}\n'
+                   'if [ "$n" = "0" ]; then sleep 0.3; echo "connection reset" >&2; exit 1; fi\n'
+                   'exec cp "${args[0]#*:}" "${args[1]}"\n')
+    scp.chmod(0o755)
+    results: list[dict] = []
+    errors: list[BaseException] = []
+
+    def pull():
+        try:
+            results.append(server.store.pull("builder@lab-1", {"edk2": str(server.sdk / "output" / "edk2-opensbi.itb")}, lambda _l: None))
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=pull) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert len(errors) == 1 and "scp" in str(errors[0]) or "failed" in str(errors[0])
+    assert len(results) == 1
+    got = Path(results[0]["edk2"]["path"])
+    assert got.read_bytes() == b"firmware"
+    # The failed copy left no temporary file behind for the next boot to collide with.
+    assert [p.name for p in got.parent.iterdir()] == ["edk2-opensbi.itb"]

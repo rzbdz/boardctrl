@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import stat
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -17,6 +18,16 @@ from core.errors import Conflict, HardwareError, HardwareTimeout, InvalidRequest
 
 Log = Callable[[str], None]
 SHA256 = re.compile(r"[0-9a-f]{64}")
+
+# One pull of a given content (sha256) at a time in this process: two concurrent boots of the same artifact share one
+# copy on the host, and the second waits for the first (and is cancelled while it waits). Guarded by `_pull_guard`.
+_pull_guard = threading.Lock()
+_pull_locks: dict[str, threading.Lock] = {}
+
+
+def _pull_lock(sha256: str) -> threading.Lock:
+    with _pull_guard:
+        return _pull_locks.setdefault(sha256, threading.Lock())
 
 
 def _run(argv: list[str], timeout: float) -> proc.Result:
@@ -115,24 +126,42 @@ class ArtifactStore:
             if local.is_file() and local.stat().st_size == size_i:
                 source, took = "host cache", None
             else:
-                local.parent.mkdir(parents=True, exist_ok=True)
-                tmp = local.with_suffix(local.suffix + ".part")
-                t0 = time.monotonic()
+                # One copy of this content at a time: another boot of the same artifact waits here, then finds it
+                # cached. Each copy writes its own temporary file, so two transfers never share (or remove) one path.
+                lk = _pull_lock(sha)
+                waited = False
+                while not lk.acquire(blocking=False):
+                    if not waited:
+                        waited = True
+                        log(f"waiting for another copy of {Path(path).name} (sha256 {sha[:12]}) on this host")
+                    token = current_token()
+                    token.check()
+                    if lk.acquire(timeout=0.5):
+                        break
                 try:
-                    rr = _run(["scp", "-q", *self.SSH_OPTS, f"{ssh}:{path}", str(tmp)], 600)
-                except BaseException:
-                    tmp.unlink(missing_ok=True)     # a cancelled or timed-out copy leaves no part behind
-                    raise
-                if rr.returncode != 0:
-                    tmp.unlink(missing_ok=True)
-                    raise HardwareError(f"scp {path} failed: {rr.stderr.strip()[-300:]}")
-                got = _sha256(tmp)
-                if got != sha:
-                    tmp.unlink(missing_ok=True)
-                    raise HardwareError(f"checksum mismatch pulling {path} (changed during copy?)",
-                                        hint="retry once the build has finished writing it")
-                os.replace(tmp, local)
-                source, took = "build server", time.monotonic() - t0
+                    if local.is_file() and local.stat().st_size == size_i:
+                        source, took = ("host cache", None) if not waited else ("host cache (after another pull)", None)
+                    else:
+                        local.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = local.parent / f"{local.name}.{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}.part"
+                        t0 = time.monotonic()
+                        try:
+                            rr = _run(["scp", "-q", *self.SSH_OPTS, f"{ssh}:{path}", str(tmp)], 600)
+                        except BaseException:
+                            tmp.unlink(missing_ok=True)     # a cancelled or timed-out copy leaves no part behind
+                            raise
+                        if rr.returncode != 0:
+                            tmp.unlink(missing_ok=True)
+                            raise HardwareError(f"scp {path} failed: {rr.stderr.strip()[-300:]}")
+                        got = _sha256(tmp)
+                        if got != sha:
+                            tmp.unlink(missing_ok=True)
+                            raise HardwareError(f"checksum mismatch pulling {path} (changed during copy?)",
+                                                hint="retry once the build has finished writing it")
+                        os.replace(tmp, local)
+                        source, took = "build server", time.monotonic() - t0
+                finally:
+                    lk.release()
             self.hold(sha)                          # the job that pulled it uses it: kept while it runs
             _touch(local.parent)
             build = build_of(mtime_i, builds, now) if jobs else None
