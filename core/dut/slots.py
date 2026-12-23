@@ -55,7 +55,9 @@ class SlotTable:
         self._list = list_consoles
         self._start = start
         cfg = cfg or {}
+        self.cfg = cfg
         self.auto_console = bool(cfg.get("auto_console", True))
+        self.patterns = list(cfg.get("patterns") or [])
         self.exclude = list(cfg.get("exclude") or [])
         self._lock = threading.RLock()
         self._live: dict[str, dict[str, Any]] = {}

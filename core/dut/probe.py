@@ -90,7 +90,30 @@ class _RawTtyWatcher:
         os.close(self.fd)
 
 
-_PIN = re.compile(r"^(?:gpio|p|pin|引脚)[\s_\-]*(\d+)$|^(\d+)$", re.I)
+_PIN = re.compile(r"^(?:(gpio|p|pin|引脚)[\s_\-]*)?(\d+)$", re.I)
+
+
+def pin_specs(text: str | None) -> list[tuple[str, int, str]]:
+    """What a person named as reset lines, however it was typed: `(kind, number, token)` per token.
+
+    `kind` is `gpio` for `GPIO12` / `gpio_13` (a Linux GPIO number, matched against the pin's `gpio` — on a K1
+    board `GPIO70` is header pin 71, not pin 70), and `pin` for `P15` / `pin 16` / `引脚17` / a bare number (a header
+    pin number). `token` is the normalised label text, so a board's own label can match too.
+    """
+    out: list[tuple[str, int, str]] = []
+    for token in re.split(r"[^0-9A-Za-z_\u4e00-\u9fff]+", text or ""):
+        found = _PIN.match(token)
+        if not found:
+            continue
+        prefix = (found.group(1) or "").lower()
+        number = int(found.group(2))
+        if not 0 <= number <= 999:
+            continue
+        kind = "gpio" if prefix == "gpio" else "pin"
+        item = (kind, number, token.lower())
+        if item not in out:
+            out.append(item)
+    return out
 
 
 def pin_numbers(text: str | None) -> list[int]:
@@ -101,12 +124,8 @@ def pin_numbers(text: str | None) -> list[int]:
     with a space, an underscore or not at all. Duplicates and out-of-range values are dropped; order is kept.
     """
     out: list[int] = []
-    for token in re.split(r"[^0-9A-Za-z_\u4e00-\u9fff]+", text or ""):
-        found = _PIN.match(token)
-        if not found:
-            continue
-        number = int(found.group(1) or found.group(2))
-        if 0 <= number <= 999 and number not in out:
+    for _, number, _ in pin_specs(text):
+        if number not in out:
             out.append(number)
     return out
 
@@ -119,7 +138,7 @@ class Prober:
         self.cfg = mod.probe_cfg
         self.want_pins = [p.strip() for p in (pins or "").split(",") if p.strip()]
         # What the person filled in ("the boards are on GPIO 12 and 13"): tried before every other line.
-        self.prefer_pins = pin_numbers(prefer)
+        self.prefer_specs = pin_specs(prefer)
         self.want_consoles = [c.strip().rsplit("/", 1)[-1] for c in (consoles or "").split(",") if c.strip()]
         self.register, self.known = register, known
         self.pin_order = list(self.cfg.get("pin_order") or ["history", "relay", "number"])
@@ -190,8 +209,27 @@ class Prober:
                 elif k == "number":
                     keys.append(p["number"])
             return tuple(keys)
+        def preferred(p: dict[str, Any]) -> int:
+            """Position among the lines the person named, or len(specs) if none matches.
+
+            `GPIO70` names the Linux GPIO number (`p["gpio"]`), not the header pin number: on Com260 GPIO70 is P26.
+            `P26` / `26` / `引脚26` names the header pin (`p["number"]`); a board's label (`GPIO70`, `P26`) matches as
+            written too, so a person can type what the board or the page prints.
+            """
+            label = str(p.get("label") or "").strip().lower()
+            target = str(p.get("target") or "").strip().lower()
+            key = str(p.get("key") or "").strip().lower()
+            for i, (kind, number, token) in enumerate(self.prefer_specs):
+                if kind == "gpio" and p.get("gpio") == number:
+                    return i
+                if kind == "pin" and p.get("number") == number:
+                    return i
+                if token and token in (label, target, key):
+                    return i
+            return len(self.prefer_specs)
+
         # Lines the person named come first, whatever the host's usual order says.
-        out.sort(key=lambda p: (p.get("number") not in self.prefer_pins, rank(p)))
+        out.sort(key=lambda p: (preferred(p), rank(p)))
         return out
 
     def candidate_consoles(self, log: Log) -> list[dict[str, Any]]:

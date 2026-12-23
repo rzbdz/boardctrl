@@ -34,7 +34,7 @@ elif ! command -v serial-mux >/dev/null; then
   echo "WARNING: providers/smtty/serial-mux is empty and serial-mux is not installed on this host:" >&2
   echo "         serial consoles will not work. Clone boardctrl with --recurse-submodules and redeploy." >&2
 fi
-ln -sf "$INSTALL_DIR/venv/bin/boardctrl" /usr/local/bin/boardctrl
+for b in boardctrl boardctrld bsp bsp-hostd; do [[ -x "$INSTALL_DIR/venv/bin/$b" ]] && ln -sfn "$INSTALL_DIR/venv/bin/$b" /usr/local/bin/$b; done
 # smtty/serial-mux on PATH only if the host has none of its own (a host-wide serial-mux install takes precedence)
 # (a dangling or boardctrl-made link in /usr/local/bin is replaced)
 for b in smtty serial-mux; do

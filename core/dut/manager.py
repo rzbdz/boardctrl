@@ -412,8 +412,13 @@ class DutManager:
     def _list_consoles(self) -> list[dict[str, Any]]:
         from pathlib import Path
 
-        res = self.hooks.run("probe", "consoles", {"serial_mux_run": str(Path(self.serial_log_dir).parent / "run"),
-                                                   "env": dict(self.ctx.env), "network": self.network()}, timeout=30)
+        req = {"serial_mux_run": str(Path(self.serial_log_dir).parent / "run"),
+               "env": dict(self.ctx.env), "network": self.network()}
+        if self.slots.patterns:
+            req["patterns"] = list(self.slots.patterns)
+        if self.slots.exclude:
+            req["exclude"] = list(self.slots.exclude)
+        res = self.hooks.run("probe", "consoles", req, timeout=30)
         return res.data.get("consoles", [])
 
     def refresh_slots(self) -> dict[str, Any]:

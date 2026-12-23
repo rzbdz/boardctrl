@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """probe/consoles: list serial console candidates on this host.
 
-request : {"serial_mux_run": "~/.serial-mux/run", "patterns": ["ttyUSB*", "ttyACM*"]}
+request : {"serial_mux_run": "~/.serial-mux/run", "patterns": ["ttyUSB*"], "exclude": [...]}
 result  : {"consoles": [{"id", "kind": "serial-mux"|"tty", "alias"?, "device", "usb_port"?, "log"?, "busy"}]}
 serial-mux aliases are listed with their log dir; raw ttys not owned by serial-mux are listed as kind=tty.
+Only USB-UART adapters (`ttyUSB*`) count as board consoles by default: `ttyACM*` is a CDC device (a debug probe
+such as a J-Link, a modem), not a board's console unless a host asks for it with `patterns` or drops one with
+`exclude`.
 """
+import fnmatch
 import glob
 import json
 import os
@@ -50,6 +54,8 @@ def main():
     run = Path(os.path.expanduser(req.get("serial_mux_run", "~/.serial-mux/run")))
     logs = run.parent / "logs"
     out, owned = [], set()
+    patterns = list(req["patterns"]) if "patterns" in req else ["ttyUSB*"]
+    exclude = list(req.get("exclude") or [])
     for f in sorted(run.glob("*.json")):
         try:
             info = json.loads(f.read_text())
@@ -59,12 +65,19 @@ def main():
         dev = info.get("device")
         if dev:
             owned.add(os.path.realpath(dev))
+            # A daemon left over from a device that is no longer a console (e.g. a ttyACM* started before ACM was
+            # excluded) is not a console candidate.
+            base = Path(dev).name
+            if patterns and not any(fnmatch.fnmatch(base, p) for p in patterns):
+                continue
+            if any(fnmatch.fnmatch(dev, x) for x in exclude):
+                continue
         out.append({"id": alias, "kind": "serial-mux", "alias": alias, "device": dev,
                     "usb_port": info.get("usb_port"), "log": str(logs / alias),
                     "busy": alive(info.get("pid"), info.get("boot_id")), "state": info.get("serial_state")})
-    for pat in req.get("patterns", ["ttyUSB*", "ttyACM*"]):
+    for pat in patterns:
         for dev in sorted(glob.glob(f"/dev/{pat}")):
-            if os.path.realpath(dev) in owned:
+            if os.path.realpath(dev) in owned or any(fnmatch.fnmatch(dev, x) for x in exclude):
                 continue
             out.append({"id": Path(dev).name, "kind": "tty", "device": dev, "usb_port": usb_port(dev), "busy": False})
     print(f"{len(out)} console candidate(s)")

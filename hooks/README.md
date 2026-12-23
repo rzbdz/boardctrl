@@ -55,7 +55,7 @@ Missing values are omitted rather than sent as null. Hooks must not assume `netw
 
 | hook | request | result |
 |---|---|---|
-| `probe/consoles` | `{"serial_mux_run": "~/.serial-mux/run", "patterns": ["ttyUSB*","ttyACM*"]}` | `{"consoles": [{"id", "kind": "serial-mux"\|"tty", "alias"?, "device", "usb_port"?, "log"?}]}` |
+| `probe/consoles` | `{"serial_mux_run": "~/.serial-mux/run", "patterns": ["ttyUSB*"], "exclude": []}` | `{"consoles": [{"id", "kind": "serial-mux"\|"tty", "alias"?, "device", "usb_port"?, "log"?}]}` |
 | `probe/usb-devices` | `{"vids": [...]}` (empty = all non-hub devices) | `{"devices": [{"sysname": "2-1.2", "usb": "usb:2-1.2", "vid", "pid", "devnum", "product"}]}` |
 | `probe/identify` | `{"usb", "fastboot", "console_log", "soc", "profile", "timeout"}` — `profile` is the merged `socs/<soc>/soc.yaml` (board in download mode) | `{"soc", "stage": "identified", "fields": {name: value}, "name_hint"}` |
 

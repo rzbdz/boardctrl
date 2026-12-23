@@ -121,7 +121,8 @@ providers:                       # what this host loads, by name; `modules:` is 
       prefix: boardctrl-
     slots:
       auto_console: true         # every new serial adapter gets a slot and a serial-mux console of its own
-      exclude: []                # ttys that are not slots, e.g. [/dev/ttyACM0] (a relay controller's own port)
+      patterns: []               # device globs the probe/consoles hook scans (default: ["ttyUSB*"])
+      exclude: []                # ttys that are not slots, e.g. [/dev/ttyACM*] (a debug probe's CDC port)
     probe:
       pin_order: [history, relay, number]   # which reset lines to try first: lines slots had before,
                                             # lines set up as relays/buttons, then by pin number
@@ -222,7 +223,7 @@ server:
     token: null           # the registry's API token, if it has one (or $BSP_REGISTRY_TOKEN)
 ```
 
-Each host also watches for serial devices (`/dev/ttyUSB*`, `/dev/ttyACM*`) and USB devices
+Each host also watches for serial devices (`/dev/ttyUSB*`) and USB devices
 coming and going (`providers.dut.watch_ports`, on by default; `{interval_s: 2}` sets how often it
 looks, `false` turns it off). A change is published on the host as `dut.ports` and announced to
 the registry at once with the host's current ports, and the registry publishes `registry.ports`

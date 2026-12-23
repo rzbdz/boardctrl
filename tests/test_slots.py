@@ -211,6 +211,34 @@ def test_rebuild_starts_the_slots_over_and_finds_the_boards_by_their_old_reset_l
     assert [r["dut"] for r in res["registered"]] == ["k3-a"]                     # and its old name back
 
 
+def test_probe_consoles_lists_usb_uarts_only_and_skips_a_leftover_acm_daemon(tmp_path):
+    """A CDC device (a J-Link on ttyACM0) is not a board console: the default patterns are ttyUSB* only, and a
+    daemon record still pointing at a ttyACM* is not listed (an older host started one before ACM was excluded)."""
+    import os
+    import subprocess
+
+    hook = Path(__file__).resolve().parents[1] / "hooks" / "probe" / "consoles"
+    run = tmp_path / "run"
+    run.mkdir()
+    now = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    for alias, dev in (("s4", "/dev/ttyUSB3"), ("s5", "/dev/ttyACM0")):
+        (run / f"{alias}.json").write_text(json.dumps({"alias": alias, "device": dev, "pid": os.getpid(),
+                                                       "boot_id": now, "socket": str(tmp_path / f"{alias}.sock")}))
+
+    def listed(request):
+        r = subprocess.run([sys.executable, str(hook)], input=json.dumps(request), capture_output=True, text=True)
+        return json.loads(r.stdout.splitlines()[-1])["consoles"] if r.stdout.strip() else []
+
+    consoles = listed({"serial_mux_run": str(run), "patterns": [], "exclude": []})
+    assert [c["alias"] for c in consoles] == ["s4", "s5"]          # no patterns: every record, as before
+    consoles = listed({"serial_mux_run": str(run)})
+    assert [c["alias"] for c in consoles] == ["s4"]                # default: ttyUSB* only
+    consoles = listed({"serial_mux_run": str(run), "patterns": ["ttyUSB*", "ttyACM*"]})
+    assert [c["alias"] for c in consoles] == ["s4", "s5"]
+    consoles = listed({"serial_mux_run": str(run), "patterns": ["ttyUSB*", "ttyACM*"], "exclude": ["/dev/ttyACM*"]})
+    assert [c["alias"] for c in consoles] == ["s4"]
+
+
 def test_a_waiting_daemon_does_not_keep_an_empty_slot(tmp_path):
     consoles = [{"id": "s1", "kind": "serial-mux", "alias": "s1", "device": "/dev/ttyUSB0", "usb_port": "p1", "busy": True}]
     t = table(tmp_path, consoles)

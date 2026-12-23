@@ -1,6 +1,6 @@
 """Watch a host for serial and USB devices coming and going.
 
-A new USB-UART (`/dev/ttyUSB*`, `/dev/ttyACM*`) or USB device (a board's download port) is
+A new USB-UART (`/dev/ttyUSB*`) or USB device (a board's download port) is
 how a newly cabled board first shows up. The watcher polls the device nodes and sysfs (no
 udev dependency) and reports each change; the dut module publishes it as `dut.ports`, and a
 host that announces itself to a registry tells the registry at once.
@@ -16,7 +16,7 @@ from core import naming
 from pathlib import Path
 from typing import Callable
 
-TTY_GLOBS = ("/dev/ttyUSB*", "/dev/ttyACM*")
+TTY_GLOBS = ("/dev/ttyUSB*",)
 
 
 def snapshot(tty_globs=TTY_GLOBS, usb_root: str = "/sys/bus/usb/devices") -> dict[str, list[str]]:

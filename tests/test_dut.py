@@ -1423,6 +1423,42 @@ def test_preferred_gpio_numbers_are_read_however_they_are_typed():
     assert pin_numbers("") == [] and pin_numbers(None) == []
 
 
+def test_prefer_named_by_gpio_number_matches_the_gpio_not_the_header_pin(tmp_path, monkeypatch):
+    """`--prefer GPIO70` names the Linux GPIO (J40:26 on Com260), while `--prefer P15` / `26` names the header pin."""
+    from core.dut import probe as probe_mod
+    from core.dut.slots import SlotTable
+    from core.dut.soc import SocFacts
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    consoles = [{"id": "s1", "kind": "serial-mux", "alias": "s1", "device": "/dev/s1", "usb_port": "p1", "busy": True}]
+    slots = SlotTable(tmp_path / "slots.json", lambda: consoles, lambda a, d: None)
+    slots.refresh()
+    pins = [
+        {"key": "J40:15", "number": 15, "target": "P15", "label": "GPIO126", "gpio": 126,
+         "channel": {"mode": "gpio"}},
+        {"key": "J40:26", "number": 26, "target": "P26", "label": "GPIO70", "gpio": 70,
+         "channel": {"mode": "gpio"}},
+        {"key": "J40:3", "number": 3, "target": "P3", "label": "GPIO83", "gpio": 83,
+         "channel": {"mode": "gpio"}},
+    ]
+    gpio = types.SimpleNamespace(list_pins=lambda gpio_only=True: pins, resolve=lambda r: types.SimpleNamespace(key=r))
+    mod = types.SimpleNamespace(
+        probe_cfg={"watch_s": 0}, socs=SocFacts([]), boards={}, slots=slots,
+        serial_log_dir=str(logs), hooks=types.SimpleNamespace(run=lambda *a, **k: types.SimpleNamespace(data={})),
+        ctx=types.SimpleNamespace(host_id="h", service=lambda name: gpio), _event=lambda topic, **d: None)
+
+    def order(prefer):
+        return [p["target"] for p in probe_mod.Prober(mod, None, None, identify=False, default_sdks=None,
+                                                       prefer=prefer).candidate_pins()]
+
+    assert order("GPIO70")[0] == "P26"             # the Linux GPIO number, not pin 26's label
+    assert order("P3")[0] == "P3"                  # a header pin
+    assert order("26")[0] == "P26"                 # a bare number is a header pin
+    assert order("gpio_83")[0] == "P3"
+    assert order("GPIO70, GPIO83")[:2] == ["P26", "P3"]   # in the order the person named them
+
+
 def test_confirm_names_the_request_and_a_repeat_is_idempotent():
     """A person clicks 「我做好了」 after bsp already saw the board arrive: the request id resolves to what it
     answered, so the click is not an error and the page can say it was already confirmed."""
