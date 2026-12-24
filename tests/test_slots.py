@@ -286,6 +286,29 @@ def test_a_daemon_record_from_an_earlier_boot_is_not_alive(tmp_path):
 
 
 
+def test_a_waiting_serial_mux_daemon_is_not_an_up_console(tmp_path):
+    """serial-mux keeps its daemon and socket while waiting for an unplugged USB-UART; its run record says
+    `serial_state: waiting`. The console is not usable then (`up()` false), so boards report offline and a pipe
+    refuses instead of opening onto nothing."""
+    import os
+    from providers.smtty.consoles import ConsoleManager
+
+    run = tmp_path / "run"
+    run.mkdir()
+    errno_sock = tmp_path / "sock"
+    errno_sock.mkdir()
+    path = errno_sock / "s3.sock"
+    path.write_text("")
+    now = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    record = {"alias": "s3", "pid": os.getpid(), "boot_id": now, "socket": str(path), "baud": 115200}
+    manager = ConsoleManager.__new__(ConsoleManager)
+    manager.run_dir = run
+    (run / "s3.json").write_text(json.dumps({**record, "device": "/dev/ttyUSB2", "serial_state": "open"}))
+    assert manager.up("s3")
+    (run / "s3.json").write_text(json.dumps({**record, "device": None, "usb_port": "p", "serial_state": "waiting"}))
+    assert not manager.up("s3")
+
+
 def test_an_unplugged_slot_fails_a_boot_rather_than_waits_out():
     """A board whose adapter went offline (physical cable pulled) is refused before a boot job starts, naming the
     cable and rebuild, not left to time out."""

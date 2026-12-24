@@ -164,6 +164,24 @@ def test_port_watcher_reports_cables_coming_and_going(tmp_path):
     assert len(changes) == 2
 
 
+def test_port_watcher_change_refreshes_slots_and_publishes_ports(tmp_path):
+    """A cable change reaches the DUT manager: `added`/`removed` are keyed by port kind, so the nested lists are what
+    the slot refresh and the `dut.ports` event read (a naive dict + dict raised TypeError and was swallowed)."""
+    from core.dut.manager import DutManager
+
+    events, refreshed = [], []
+    mod = object.__new__(DutManager)
+    mod._event = lambda topic, **data: events.append((topic, data))
+    mod.refresh_slots = lambda: refreshed.append(True) or {}
+    change = {"added": {"tty": ["/dev/ttyUSB3"], "usb": []}, "removed": {"tty": [], "usb": ["usb:2-1.3 361c:1001"]}}
+    mod._ports_changed(change, {"tty": ["/dev/ttyUSB3"], "usb": []})
+    assert refreshed and events == [("ports", {"added": change["added"], "removed": change["removed"]})]
+    # USB-only changes publish the event without a slot refresh.
+    events.clear()
+    mod._ports_changed({"added": {"tty": [], "usb": ["usb:2-1.4 05c6:9008"]}, "removed": {"tty": [], "usb": []}}, {})
+    assert len(refreshed) == 1 and events and events[0][0] == "ports"
+
+
 def test_dut_ports_cli_uses_the_host_snapshot_without_a_dut_name(monkeypatch):
     """Every read-only host command must also be accepted by the client parser, not only the server registry."""
     from frontends.cli.main import main

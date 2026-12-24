@@ -9,6 +9,7 @@ host that announces itself to a registry tells the registry at once.
 from __future__ import annotations
 
 import glob
+import logging
 import os
 import threading
 
@@ -60,8 +61,8 @@ class PortWatcher:
         while not self._stop.wait(self.interval):
             try:
                 self.check()
-            except Exception:  # noqa: BLE001 - keep watching
-                pass
+            except Exception:  # noqa: BLE001 - keep watching, but a listener that fails must leave a trace
+                logging.getLogger(__name__).exception("port watcher: checking the ports failed")
 
     def start(self) -> "PortWatcher":
         if naming.get("BOARDCTRL_WATCH_PORTS", "1") != "0":

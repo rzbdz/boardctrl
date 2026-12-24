@@ -64,8 +64,16 @@ class ConsoleManager:
         return Path(i.get("socket") or self.run_dir.parent / "sock" / f"{alias}.sock")
 
     def up(self, alias: str) -> bool:
-        """A daemon serves `alias` and its socket accepts clients."""
-        return self.running(alias) and self.socket(alias).exists()
+        """A daemon serves `alias` with a serial device bound, and its socket accepts clients.
+
+        A serial-mux daemon whose USB-UART was unplugged stays running and keeps its socket (it is waiting for the
+        port to come back, ``serial_state: waiting``): that is not a console anything can read or type into now.
+        An SSH console may serve with no serial device (`none`), so only `waiting` is not up.
+        """
+        if not (self.running(alias) and self.socket(alias).exists()):
+            return False
+        info = self.info(alias) or {}
+        return info.get("serial_state") != "waiting"
 
     @staticmethod
     def unit(alias: str) -> str:

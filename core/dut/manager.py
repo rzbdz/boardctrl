@@ -1717,8 +1717,11 @@ class DutManager:
 
     def _ports_changed(self, change: dict, now: dict) -> None:
         # A new adapter is a new slot with its own console; one that went away drops its slot, or leaves it offline
-        # (and the card greyed) while a board is registered there.
-        if any(str(x).startswith("/dev/") for x in change["added"] + change["removed"]):
+        # (and the card greyed) while a board is registered there. `added` and `removed` are keyed by port kind
+        # ({"tty": [...], "usb": [...]}), so every device path sits in the lists, not in the dictionaries themselves.
+        devices = [str(x) for side in (change.get("added") or {}, change.get("removed") or {})
+                   for values in (side or {}).values() for x in values]
+        if any(x.startswith("/dev/") for x in devices):
             self.refresh_slots()
         self._event("ports", added=change["added"], removed=change["removed"])
 
