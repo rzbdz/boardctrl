@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- serial-mux reports the serial line's state (`serial_state`) in `hello_ack` and tells a client that connects while
+  the daemon waits for its USB port at once (after the history frame), and stamps every output frame with the time
+  its read loop got it (`ts`) and the history with matching `times`. A daemon waiting for its port is not an up
+  console, so a slot whose USB-UART is unplugged no longer reports online.
+- `dut probe --prefer` matches a pin's Linux GPIO number (`GPIO70`), label or target; ACM ports are not board
+  consoles; a host can narrow console ports with `slots.patterns` and `slots.exclude`.
 - A pin that is a board's own control line (`<dut>/reset`, `<dut>/fdl`, any alias tagged `dut,<id>,…`) is
   changed only by whoever holds that board's lease: the gpio service checks the lease on every write, configure,
   free and alias change of such a line. The host token says nothing about which board, so a page or a client with
