@@ -3,6 +3,9 @@
 #
 #   SSHPASS=<password> deploy/deploy.sh <target> [deploy|status|logs|restart|ssh] [--allow-dirty]
 #
+# Host tools (`host-tools/`: host-tools.json and <arch>/<name>, a vendor flasher say) ship with the app from
+# HOST_TOOLS_DIR, or <site>/host-tools when it is there; the host's install puts this machine's into <INSTALL_DIR>/tools.
+#
 # Site data comes from the site directory ($BOARDCTRL_SITE, ~/.config/boardctrl/site, /etc/boardctrl/site):
 # <site>/deploy/<target>.env says how to reach the host, <site>/hosts/<target>.yaml is its
 # config. The whole site directory is shipped to <INSTALL_DIR>/site next to the code. `deploy` ships the git-tracked tree
@@ -67,6 +70,14 @@ echo "==> shipping $REV to $REMOTE:$INSTALL_DIR"
   if [[ $ALLOW_DIRTY == 1 ]]; then git ls-files -z --others --exclude-standard; fi; } \
   | tar --null -czf - -T - \
   | rsh "set -e; mkdir -p '$INSTALL_DIR'; rm -rf '$INSTALL_DIR/app.new'; mkdir '$INSTALL_DIR/app.new'; tar -xzf - -C '$INSTALL_DIR/app.new'; echo '$REV' > '$INSTALL_DIR/app.new/REVISION'"
+
+# Host tools for the host (its vendor flasher, say): HOST_TOOLS_DIR, or the site's own host-tools/ when it has one.
+HOST_TOOLS=${HOST_TOOLS_DIR:-$SITE/host-tools}
+if [[ -f $HOST_TOOLS/host-tools.json ]]; then
+  echo "==> shipping host tools from $HOST_TOOLS"
+  tar -C "$HOST_TOOLS" -czf - . \
+    | rsh "set -e; rm -rf '$INSTALL_DIR/app.new/host-tools'; mkdir -p '$INSTALL_DIR/app.new/host-tools'; tar -xzf - -C '$INSTALL_DIR/app.new/host-tools'"
+fi
 
 # Images the site lists but does not keep (media-boot helpers, probe images) are fetched here, once, into
 # <site>/.blobs/<sha256>/ and shipped with the site: hosts never fetch anything themselves.

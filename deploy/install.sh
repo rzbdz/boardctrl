@@ -3,7 +3,8 @@
 # machine is: no site directory to write by hand. Run as root, from the tree it installs (boardlab runs it over ssh).
 #
 #   deploy/install.sh --id <host id> [--port 8765] [--bind 127.0.0.1] [--token <token> | --no-token] [--board auto|<board>]
-#                          [--relay auto|sysfs|gpiod|none] [--site <dir>] [--prefix /opt/boardctrl] [--force]
+#                          [--relay auto|sysfs|gpiod|none] [--site <dir>] [--prefix /opt/boardctrl]
+#                          [--host-tools <host-tools dir>] [--force]
 #   deploy/install.sh --uninstall [--purge] [--force]
 #
 # A running job (a flash, a boot) lives in the service's process: before stopping the service, this waits for the jobs
@@ -21,12 +22,13 @@
 # watches the install (boardlab's page) sees how far it is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ID="" PORT=8765 BIND=127.0.0.1 TOKEN="" BOARD=auto RELAY=auto SITE=/etc/boardctrl/site PREFIX=/opt/boardctrl CA="" UNINSTALL="" PURGE="" SITE_HOSTS="" NO_TOKEN="" FORCE=""
+ID="" PORT=8765 BIND=127.0.0.1 TOKEN="" BOARD=auto RELAY=auto SITE=/etc/boardctrl/site PREFIX=/opt/boardctrl CA="" UNINSTALL="" PURGE="" SITE_HOSTS="" NO_TOKEN="" FORCE="" HOST_TOOLS=""
 while [[ $# -gt 0 ]]; do
   case $1 in
     --id) ID=$2; shift 2 ;; --port) PORT=$2; shift 2 ;; --bind) BIND=$2; shift 2 ;; --token) TOKEN=$2; shift 2 ;;
     --board) BOARD=$2; shift 2 ;; --relay) RELAY=$2; shift 2 ;; --site) SITE=$2; shift 2 ;; --prefix) PREFIX=$2; shift 2 ;; --ca) CA=$2; shift 2 ;;
     --site-hosts) SITE_HOSTS=$2; shift 2 ;;
+    --host-tools) HOST_TOOLS=$2; shift 2 ;;
     --no-token) NO_TOKEN=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;; --purge) PURGE=1; shift ;; --force) FORCE=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -236,6 +238,15 @@ if [[ $RELAY == gpiod ]]; then
   fi
 fi
 
+# Host tools: programs this host needs beside boardctrld (a vendor flasher, say), shipped as a host-tools/ directory
+# (host-tools.json and <arch>/<name>): the ones for this machine go into $PREFIX/tools, first on the unit's PATH, each
+# checked against host-tools.json. A distribution without host-tools/ passes none.
+if [[ -n $HOST_TOOLS ]]; then
+  [[ -f $HOST_TOOLS/host-tools.json ]] || { echo "--host-tools $HOST_TOOLS has no host-tools.json" >&2; exit 1; }
+  echo "--> host tools from $HOST_TOOLS"
+  bash deploy/host-tools.sh --from "$HOST_TOOLS" --to "$PREFIX/tools"
+fi
+
 # The code: a fresh venv beside the running one, swapped in when it is ready.
 mkdir -p "$PREFIX"
 NEW=$PREFIX/releases/$VERSION.$$
@@ -361,6 +372,7 @@ WorkingDirectory=$PREFIX/current/app
 ExecStart=$PREFIX/current/venv/bin/boardctrld --config $CONF
 Environment=PYTHONUNBUFFERED=1
 Environment=PATH=$PREFIX/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=BOARDCTRL_TOOLS=$PREFIX/tools
 Environment=BOARDCTRL_SITE=$SITE
 # Read too, so a hook or a program written for the old name still sees the site.
 Environment=BOARDCTRL_SITE=$SITE

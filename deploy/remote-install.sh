@@ -14,6 +14,13 @@ mv site.new site
 [[ -f "site/hosts/$HOST_ID.yaml" ]] || { echo "host config site/hosts/$HOST_ID.yaml missing" >&2; exit 1; }
 find site/hooks -type f -exec chmod +x {} + 2>/dev/null || true
 
+# Host tools (a vendor flasher, say) shipped beside the app as app/host-tools/: the ones for this machine go into
+# $INSTALL_DIR/tools, which the unit puts first on boardctrld's PATH.
+if [[ -f app/host-tools/host-tools.json ]]; then
+  echo "--> host tools"
+  bash app/deploy/host-tools.sh --from app/host-tools --to "$INSTALL_DIR/tools"
+fi
+
 if [[ ! -x venv/bin/python ]]; then
   echo "--> creating venv"
   python3 -m venv venv
