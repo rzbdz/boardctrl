@@ -41,10 +41,12 @@ def _sandbox_prefix(root: Path):
         if subprocess.run(argv + ["/bin/sh", "-c", "true"], capture_output=True).returncode == 0:
             return argv
     if os.geteuid() == 0 and shutil.which("chroot") and shutil.which("unshare"):
-        for d in ("usr", "bin", "lib", "lib64", "sbin"):
-            if Path("/" + d).exists():
-                (root / d).mkdir(exist_ok=True)
-        mounts = "; ".join(f'mount --bind /{d} "$0/{d}"' for d in ("usr", "bin", "lib", "lib64", "sbin") if Path("/" + d).exists())
+        # The system's directories borrowed read-only into the temporary root: /usr and the coreutils, and /dev for
+        # /dev/null (the shell scripts ask `command -v python3`).
+        borrowed = [d for d in ("usr", "bin", "lib", "lib64", "sbin", "dev") if Path("/" + d).exists()]
+        for d in borrowed:
+            (root / d).mkdir(exist_ok=True)
+        mounts = "; ".join(f'mount --bind /{d} "$0/{d}"' for d in borrowed)
         return ["unshare", "-m", "sh", "-c", f'{mounts}; exec chroot "$0" "$@"', str(root)]
     return None
 
