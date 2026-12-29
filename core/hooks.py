@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,25 @@ class HookResult:
     @property
     def applicable(self) -> bool:
         return self.code == 0
+
+
+def _tools_dir() -> Optional[str]:
+    """The install's tools directory (programs that live beside boardctrld: a vendor flasher, say), handed to hooks as
+    $BOARDCTRL_TOOLS unless the environment already names it. The unit sets it; a host installed before it did has it
+    beside the venv boardctrld runs from (`<prefix>/tools`), or beside the site (`<site>/../tools`)."""
+    given = os.environ.get("BOARDCTRL_TOOLS")
+    if given:
+        return given
+    prefix = Path(sys.executable).parent.parent
+    cands = [prefix / "tools"]
+    if prefix.name == "current":
+        cands.append(prefix.parent / "tools")
+    site = naming.get("BOARDCTRL_SITE") or "/etc/boardctrl/site"
+    cands.append(Path(site).expanduser().parent / "tools")
+    for cand in cands:
+        if cand.is_dir():
+            return str(cand)
+    return str(cands[0])
 
 
 class HookRunner:
@@ -98,7 +118,8 @@ class HookRunner:
             return {"ready": True, "reason": "", "hint": ""}
         try:
             r = proc.run([str(self.find(kind, name))], input=json.dumps({**request, "check": True}), timeout=timeout,
-                         grace=2, env={**os.environ, **self.env, "BOARDCTRL_HOOK_KIND": kind, "BOARDCTRL_HOOK_NAME": name,
+                         grace=2, env={**os.environ, "BOARDCTRL_TOOLS": _tools_dir(), **self.env,
+                                       "BOARDCTRL_HOOK_KIND": kind, "BOARDCTRL_HOOK_NAME": name,
                                        "BSP_HOOK_CHECK": "1", "PYTHONUNBUFFERED": "1"})
         except proc.TimedOut:
             return {"ready": False, "reason": f"its check did not answer in {timeout:g}s", "hint": ""}
@@ -165,7 +186,8 @@ class HookRunner:
         # go of a device, then SIGKILL).
         try:
             r = proc.run([str(path)], input=json.dumps(request), timeout=timeout, on_line=on_line, grace=10,
-                         env={**os.environ, **self.env, "BOARDCTRL_HOOK_KIND": kind, "BOARDCTRL_HOOK_NAME": name,
+                         env={**os.environ, "BOARDCTRL_TOOLS": _tools_dir(), **self.env,
+                              "BOARDCTRL_HOOK_KIND": kind, "BOARDCTRL_HOOK_NAME": name,
                               "BOARDCTRL_HOOK_DIRS": ":".join(map(str, self.dirs)), "PYTHONUNBUFFERED": "1"})
         except proc.TimedOut as t:
             raise HardwareTimeout(f"hook {kind}/{name} timed out after {timeout:g}s",

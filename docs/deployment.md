@@ -30,6 +30,7 @@ minus `.git` and the patterns in `SITE/.boardctrl-ignore`.
 | `HEALTH_URL` | URL this machine uses for the final health check (default: `EXTERNAL_URL`; with neither set, only the host's own check of `127.0.0.1` runs) |
 | `EXTERNAL_URL` | URL printed at the end, for people |
 | `UPNP_PORTS` | Router port mappings to register via UPnP; leave empty (see below) |
+| `HOST_TOOLS_DIR` (env) | Optional `host-tools/` directory to ship to the host (see below); defaults to `SITE/host-tools` when it exists |
 
 If the host configuration selects the `gpiod` GPIO backend, the installer adds the `gpiod`
 Python package; the host needs the `libgpiod` system library (e.g. `apt install libgpiod2`).
@@ -44,6 +45,7 @@ install `sshpass`; the password is never written to disk by boardctrl.
 | `INSTALL_DIR/app` | The shipped boardctrl tree (`app.old` keeps the previous one) |
 | `INSTALL_DIR/site` | The shipped site (`site.old` keeps the previous one) |
 | `INSTALL_DIR/venv` | Python environment with boardctrl and serial-mux |
+| `INSTALL_DIR/tools` | Host tools for this machine's architecture (`host-tools/<arch>/<name>` from `HOST_TOOLS_DIR`), first on the unit's `PATH` and named by `BOARDCTRL_TOOLS` for hooks |
 | `/usr/local/bin/boardctrl` | The CLI, in local mode on the host |
 | `boardctrld.service` | The service: `boardctrld --config INSTALL_DIR/site/hosts/HOST.yaml` with `BOARDCTRL_SITE` set |
 | `boardctrl-console-<alias>` | One transient unit per serial console, started on demand |
@@ -60,6 +62,17 @@ For a host behind a home or lab router, `UPNP_PORTS` registers port mappings wit
 timer (`boardctrl-upnp.timer`); it needs `upnpc` (package `miniupnpc`) on the host. This exposes the
 API beyond the local network: only use it with an API token set, and prefer a VPN or an
 ssh `remotes.json` entry instead.
+
+### Host tools
+
+A board host sometimes needs a program beside `boardctrld` that is not part of this repository (a vendor
+flasher, say). Such tools are shipped as a `host-tools/` directory: `host-tools.json` lists
+`[{arch, name, sha256}]` and each file is `<arch>/<name>`, with the architecture names `uname -m` uses
+(`amd64`, `arm64`, `riscv64`, …). `deploy/host-tools.sh --from <host-tools dir> --to <tools dir> [--arch <machine>]`
+installs the ones for the machine, each checked against its sha256 before and after it is copied, `0755`, into
+the tools directory; `deploy/install.sh --host-tools <dir>` and `deploy/deploy.sh` (from `HOST_TOOLS_DIR` or
+`SITE/host-tools`) use it. The unit runs `boardctrld` with `<install>/tools` first on `PATH` and exports
+`BOARDCTRL_TOOLS=<install>/tools`, so hooks find the tools there without hard-coding a prefix.
 
 ## Build-server access: `deploy/grant-build-access.sh`
 
